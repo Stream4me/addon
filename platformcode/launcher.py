@@ -471,20 +471,30 @@ def importChannel(item):
 def actions(item):
     logger.debug('Executing channel', item.channel, 'method', item.action)
     channel = importChannel(item)
-    itemlist = getattr(channel, item.action)(item)
+    trakt_on = config.get_setting('trakt_sync')
+    itemlist = None
+    cached = False
+    if trakt_on:
+        # dopo una visione il servizio chiede di ridisegnare l'ultima lista salvata: niente scraping del canale
+        from core import trakt_tools
+        itemlist = trakt_tools.load_listing()
+        cached = itemlist is not None
+    if not cached:
+        itemlist = getattr(channel, item.action)(item)
     if type(itemlist) == list:
-        if config.get_setting('trakt_sync'):
+        if trakt_on:
             from core import trakt_tools
-            trakt_tools.reset_if_client_changed()
-            token_auth = config.get_setting('token_trakt', 'trakt')
-            if not token_auth:
-                trakt_tools.auth_trakt()
-            else:
-                if not config.get_setting('trakt_username'):
-                    trakt_tools.update_username_async()
-                if not xbmc.getCondVisibility('System.HasAddon(script.trakt)') and config.get_setting('install_trakt'):
-                    trakt_tools.ask_install_script()
-            itemlist = trakt_tools.trakt_check(itemlist)
+            if not cached:
+                trakt_tools.reset_if_client_changed()
+                token_auth = config.get_setting('token_trakt', 'trakt')
+                if not token_auth:
+                    trakt_tools.auth_trakt()
+                else:
+                    if not config.get_setting('trakt_username'):
+                        trakt_tools.update_username_async()
+                    if not xbmc.getCondVisibility('System.HasAddon(script.trakt)') and config.get_setting('install_trakt'):
+                        trakt_tools.ask_install_script()
+            itemlist = trakt_tools.trakt_check(itemlist, sync_trakt=not cached)
         else:
             config.set_setting('install_trakt', True)
 
@@ -492,6 +502,9 @@ def actions(item):
             findvideos(item, itemlist)
         else:
             platformtools.render_items(itemlist, item)
+            if trakt_on and not cached:
+                # la lista e' gia visibile: si salva per il prossimo ridisegno
+                trakt_tools.save_listing(itemlist)
 
 
 def playFromLibrary(item):

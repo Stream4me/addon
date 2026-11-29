@@ -42,6 +42,12 @@ REFRESH_MARGIN = 3600
 REFRESH_COOLDOWN = 300
 AUTH_COOLDOWN = 300
 SEASON_TTL = 21600
+LISTING_FILE = 'trakt_listing.json'
+LISTING_TTL = 43200
+REFRESH_PROP = 's4me.trakt_refresh'
+LAUNCH_PROP = 's4me.trakt_launch'
+REFRESH_ARM = 1800
+REFRESH_FLAG_TTL = 10
 OVERLAY_WATCHED = 5
 
 _refresh_lock = Lock()
@@ -675,6 +681,8 @@ def sync_if_changed(kinds=None, force=False, full=False):
                 m['activity'] = stamp
             m['checked'] = now
 
+        if changed:
+            _apply_pending(node)
         node['sync_meta'] = meta
         _save_node(node)
         return changed
@@ -768,7 +776,7 @@ def get_completed_seasons(tmdb_id, imdb_id=''):
     return set(complete)
 
 
-def trakt_check(itemlist):
+def trakt_check(itemlist, sync_trakt=True):
     if type(itemlist) != list:
         return
 
@@ -813,7 +821,8 @@ def trakt_check(itemlist):
         mediatype = itemlist[0].infoLabels['mediatype']
         kind = 'movies' if mediatype == 'movie' else 'shows'
 
-        sync_if_changed((kind,))
+        if sync_trakt:                       # False quando la lista viene ridisegnata dopo una visione: niente rete
+            sync_if_changed((kind,))
 
         id_result = {}
         if mediatype == 'movie':
@@ -872,13 +881,22 @@ def wait_for_update_trakt():
     t.start()
 
 
-def _refresh_list():
+def _refresh_list(expected=None):
     # Ridisegna la lista S4Me aperta, cosi' le spunte nuove si vedono senza uscire e rientrare.
+    # expected = percorso della lista da cui e' partita la visione: se nel frattempo si e' aperta un'altra
+    # lista (altra serie, altra pagina) non si tocca, altrimenti il refresh cadrebbe su quella sbagliata.
     # Ritorna True se ha eseguito il refresh
     try:
         if xbmc.Player().isPlaying():
             return False
-        if 'plugin.video.s4me' in xbmc.getInfoLabel('Container.FolderPath'):
+        folder = xbmc.getInfoLabel('Container.FolderPath')
+        if expected and folder != expected and 'plugin.video.s4me' in folder:
+            return None                      # un'altra lista S4Me e' gia aperta: non si tocca
+        if 'plugin.video.s4me' in folder:
+            # il launcher, vedendo questo segno, ridisegna l'ultima lista salvata invece di rifare lo scraping
+            # del canale (vedi load_listing / launcher.actions)
+            import xbmcgui
+            xbmcgui.Window(10000).setProperty(REFRESH_PROP, str(time.time()))
             xbmc.executebuiltin('Container.Refresh')
             return True
     except Exception:
@@ -886,10 +904,306 @@ def _refresh_list():
     return False
 
 
+def _listing_path():
+    return os.path.join(config.get_data_path(), LISTING_FILE)
+
+
+def save_listing(itemlist):
+    # Salva l'ultima lista mostrata (una sola, sovrascritta ogni volta). Serve per ridisegnarla dopo una visione
+    # senza rifare lo scraping del canale: come TMDb Helper, che ridisegna da dati gia in cache.
+    # Da chiamare DOPO render_items: la lista e' gia visibile.
+    try:
+        items = [it.tourl() for it in itemlist if isinstance(it, Item)]
+        if not items:
+            return
+        data = json.dumps({'key': sys.argv[2], 'ts': int(time.time()), 'items': items})
+        path = _listing_path()
+        tmp = path + '.tmp'
+        with open(tmp, 'w') as f:
+            f.write(data)
+        try:
+            os.replace(tmp, path)
+        except AttributeError:                       # python 2
+            if os.path.exists(path):
+                os.remove(path)
+            os.rename(tmp, path)
+    except Exception:
+        logger.debug('Trakt: lista non salvata: %s' % traceback.format_exc())
+
+
+def _set_prop(name, value):
+    try:
+        import xbmcgui
+        xbmcgui.Window(10000).setProperty(name, str(value))
+    except Exception:
+        pass
+
+
+def _get_float_prop(name):
+    try:
+        import xbmcgui
+        return float(xbmcgui.Window(10000).getProperty(name) or 0)
+    except Exception:
+        return 0.0
+
+
+def _arm_refresh():
+    # Chiamata appena il titolo e' segnato come visto, durante la riproduzione: il segno per usare la lista
+    # salvata vale gia da adesso (e a lungo), cosi anche il refresh che Kodi lancia da solo allo stop,
+    # prima che il servizio se ne accorga, ridisegna dalla cache invece di rifare lo scraping.
+    # Allo stop _refresh_list lo riporta a una scadenza breve.
+    _set_prop(REFRESH_PROP, time.time() + REFRESH_ARM)
+
+
+def load_listing():
+    # Se _refresh_list ha chiesto un refresh e la lista da ridisegnare e' QUELLA salvata, la ritorna;
+    # in ogni altro caso (nessun segno, segno scaduto, altra lista, errore) None: si procede come sempre.
+    try:
+        import xbmcgui
+        win = xbmcgui.Window(10000)
+        win.setProperty(LAUNCH_PROP, str(time.time()))      # serve a update_all per non duplicare un refresh
+        stamp = win.getProperty(REFRESH_PROP)
+        if not stamp:
+            return None
+        # il segno NON si cancella: dopo una visione partono due refresh quasi insieme (il nostro e quello
+        # di Kodi) e devono usare tutti e due la lista salvata. Scade da solo dopo REFRESH_FLAG_TTL secondi.
+        now = time.time()
+        if now - float(stamp) > REFRESH_FLAG_TTL:
+            win.clearProperty(REFRESH_PROP)
+            return None
+        with open(_listing_path()) as f:
+            data = json.load(f)
+        if data.get('key') != sys.argv[2] or now - _to_int(data.get('ts')) > LISTING_TTL:
+            return None
+        itemlist = [Item().fromurl(url, silent=True) for url in data.get('items') or []]
+        for it in itemlist:
+            # le spunte si rifanno da zero con trakt_check, cosi una visione tolta da Trakt sparisce
+            if it.channel != 'videolibrary' and isinstance(it.infoLabels, dict):
+                it.infoLabels.pop('playcount', None)
+        return itemlist or None
+    except Exception:
+        logger.debug('Trakt: lista salvata non usata: %s' % traceback.format_exc())
+        return None
+
+
 def _stamps():
     # Segni di modifica salvati con i dati Trakt: cambiano quando qualunque processo aggiorna i visti
     meta = _load_node().get('sync_meta') or {}
     return (str((meta.get('movies') or {}).get('activity')), str((meta.get('shows') or {}).get('activity')))
+
+
+def _watched_ratio():
+    # Stessa soglia di S4Me: impostazione "Segna automaticamente come visto" (watched_setting, in percentuale),
+    # la stessa che usa xbmc_videolibrary.mark_auto_as_watched. Se manca o e' non valida: 80%
+    try:
+        value = float(config.get_setting('watched_setting')) / 100.0
+        if 0 < value <= 1:
+            return value
+    except (TypeError, ValueError):
+        pass
+    return 0.8
+
+
+def _playing_item(player):
+    # Titolo in riproduzione, letto dal player: platformtools.set_uniqueids() imposta 'tmdb' per i film e
+    # 'tmdbshow' (id della serie) per gli episodi. Serve Kodi 19+; altrimenti (o se non e' un play di S4Me) None.
+    try:
+        tag = player.getVideoInfoTag()
+        mediatype = tag.getMediaType()
+        if mediatype == 'movie':
+            tmdb = tag.getUniqueID('tmdb')
+            return ('movies', str(tmdb), None, None) if tmdb else None
+        if mediatype == 'episode':
+            tmdb = tag.getUniqueID('tmdbshow')
+            season, episode = tag.getSeason(), tag.getEpisode()
+            if tmdb and season >= 0 and episode > 0:
+                return ('shows', str(tmdb), season, episode)
+    except Exception:
+        pass
+    return None
+
+
+def _mark_local(kind, tmdb, season=None, episode=None):
+    # Segna subito il titolo come visto nella cache locale, senza aspettare Trakt (stessa struttura di
+    # _parse_movies / _parse_shows). Ritorna True se la cache e' cambiata.
+    # Si prende lo stesso lock di sync_if_changed, cosi un download in corso non cancella il segno.
+    locked = False
+    try:
+        locked = _sync_lock.acquire(True, 5)
+        node = _load_node()
+        if not _get_token() or node.get(kind) is None:        # cache non ancora creata: ci pensa sync_if_changed
+            return False
+        if kind == 'movies':
+            if not isinstance(node['movies'], list) or tmdb in node['movies']:
+                return False
+            node['movies'].append(tmdb)
+        else:
+            if not isinstance(node['shows'], dict):
+                return False
+            episodes = node['shows'].setdefault(tmdb, {}).setdefault(str(season), [])
+            if str(episode) in episodes:
+                return False
+            episodes.append(str(episode))
+        # si ricorda il segno: se Trakt risponde con dati vecchi (le sue risposte hanno un ritardo) la
+        # sincronizzazione lo rimette finche Trakt non lo conferma (vedi _apply_pending)
+        node.setdefault('pending', []).append([kind, str(tmdb), season, episode, int(time.time())])
+        _save_node(node)
+        return True
+    except Exception:
+        logger.error(traceback.format_exc())
+        return False
+    finally:
+        if locked:
+            _sync_lock.release()
+
+
+PENDING_TTL = 600
+
+
+def _is_marked(node, kind, tmdb, season, episode):
+    if kind == 'movies':
+        return tmdb in (node.get('movies') or [])
+    return str(episode) in ((node.get('shows') or {}).get(tmdb) or {}).get(str(season), [])
+
+
+def _apply_pending(node):
+    # Rimette nella cache i titoli segnati in locale che Trakt non ha ancora restituito. Si tolgono quando
+    # Trakt li conferma o dopo PENDING_TTL secondi. Ritorna True se ha rimesso qualcosa.
+    pending = node.get('pending') or []
+    if not pending:
+        return False
+    now = int(time.time())
+    keep, reapplied = [], False
+    for entry in pending:
+        try:
+            kind, tmdb, season, episode, ts = entry
+            if now - int(ts) > PENDING_TTL:
+                continue
+            if _is_marked(node, kind, tmdb, season, episode):
+                continue                                   # confermato da Trakt
+            if kind == 'movies':
+                if not isinstance(node.get('movies'), list):
+                    continue
+                node['movies'].append(tmdb)
+            else:
+                if not isinstance(node.get('shows'), dict):
+                    continue
+                node['shows'].setdefault(tmdb, {}).setdefault(str(season), []).append(str(episode))
+            keep.append(entry)
+            reapplied = True
+        except Exception:
+            continue
+    if keep:
+        node['pending'] = keep
+    else:
+        node.pop('pending', None)
+    return reapplied
+
+
+def _watched_snapshot():
+    # Impronta dei visti in cache, indipendente dall'ordine, per capire se Trakt ha aggiunto qualcosa
+    # rispetto a quello che la lista mostra gia
+    try:
+        node = _load_node()
+        movies = sorted(str(m) for m in (node.get('movies') or []))
+        shows = node.get('shows') or {}
+        shows = sorted((str(t), sorted((str(s), sorted(str(e) for e in eps)) for s, eps in seasons.items()))
+                       for t, seasons in shows.items())
+        return json.dumps([movies, shows])
+    except Exception:
+        return None
+
+
+def _api_post(path, body, retry=True):
+    token = get_valid_token()
+    if not token:
+        return None
+    code, data, headers = _request(API_URL + path, post=jsontools.dump(body), headers=_headers(token))
+    if code == 401 and retry:
+        if refresh_access_token(token):
+            return _api_post(path, body, retry=False)
+    return code, data, headers
+
+
+def _own_scrobble():
+    # Come TMDb Helper, S4Me manda lo scrobble da solo, ma solo se script.trakt non e' attivo: con script.trakt
+    # lo scrobble lo fa lui e il nostro sarebbe un doppione.
+    try:
+        if xbmc.getCondVisibility('System.AddonIsEnabled(script.trakt)'):
+            return False
+    except Exception:
+        return False
+    return bool(_get_token())
+
+
+def _scrobble(action, item, progress):
+    # action: start, pause, stop. Ritorna True se Trakt ha accettato (200, 201) o se la visione era gia
+    # registrata (409)
+    try:
+        kind, tmdb, season, episode = item
+        body = {'progress': round(max(0.0, min(100.0, float(progress))), 2)}
+        if kind == 'movies':
+            body['movie'] = {'ids': {'tmdb': int(tmdb)}}
+        else:
+            body['show'] = {'ids': {'tmdb': int(tmdb)}}
+            body['episode'] = {'season': int(season), 'number': int(episode)}
+        res = _api_post('/scrobble/%s' % action, body)
+        ok = bool(res) and res[0] in (200, 201, 409)
+        logger.debug('Trakt: scrobble %s %s%% -> %s' % (action, body['progress'], res[0] if res else None))
+        return ok
+    except Exception:
+        logger.error(traceback.format_exc())
+        return False
+
+
+def _scrobble_async(state, action, item, progress):
+    # non blocca il controllo ogni secondo del player
+    def run():
+        ok = _scrobble(action, item, progress)
+        if action == 'stop' and progress >= _watched_ratio() * 100 - 0.01:
+            state['scrobbled'] = ok
+    t = Thread(target=run)
+    t.daemon = True
+    t.start()
+
+
+def _track_playback(state):
+    # Chiamata ogni secondo durante la riproduzione: appena si supera la soglia di S4Me il titolo viene
+    # segnato nella cache locale. Senza script.trakt manda anche lo scrobble (start all'inizio, stop alla soglia).
+    # state = {'item', 'done', 'changed', 'own', 'started', 'scrobbled', 'progress'}
+    try:
+        player = xbmc.Player()
+        if state['item'] is None:
+            state['item'] = _playing_item(player)
+        total = player.getTotalTime()
+        if not (state['item'] and total):
+            return
+        current = player.getTime()
+        state['progress'] = current / total * 100.0
+        if state['own'] and not state['started']:
+            state['started'] = True
+            _scrobble_async(state, 'start', state['item'], state['progress'])
+        if not state['done'] and current >= total * _watched_ratio():
+            state['done'] = True
+            state['changed'] = _mark_local(*state['item'])
+            if state['changed']:
+                _arm_refresh()
+            if state['own']:
+                _scrobble_async(state, 'stop', state['item'], state['progress'])
+    except Exception:
+        logger.debug('Trakt: tracking riproduzione: %s' % traceback.format_exc())
+
+
+def _refresh_when_ready(tries=10, expected=None):
+    # subito dopo lo stop la finestra puo essere ancora quella del video: si riprova per qualche secondo
+    for _ in range(tries):
+        done = _refresh_list(expected)
+        if done is None:                     # si e' passati a un'altra lista: niente refresh
+            return True
+        if done:
+            return True
+        time.sleep(1)
+    return False
 
 
 def update_all(full=True):
@@ -905,24 +1219,45 @@ def update_all(full=True):
         return
 
     before = _stamps()
+    folder = xbmc.getInfoLabel('Container.FolderPath')
+    folder = folder if 'plugin.video.s4me' in folder else None     # lista da cui parte la visione
     # attende l'avvio e poi la fine della riproduzione, controllando ogni secondo
     for _ in range(60):
         if xbmc.Player().isPlaying():
             break
         sleep(1)
+    state = {'item': None, 'done': False, 'changed': False, 'own': _own_scrobble(), 'started': False,
+             'scrobbled': False, 'progress': 0.0}
     while xbmc.Player().isPlaying():
+        # senza script.trakt si segue il player per tutta la visione (serve il progresso per lo stop finale)
+        if not state['done'] or (state['own'] and state['item'] is not None):
+            _track_playback(state)
         sleep(1)
+    if state['own'] and state['item'] and state['started'] and not state['scrobbled'] and state['progress'] >= 1:
+        # visione interrotta sotto la soglia: Trakt salva il punto di ripresa
+        _scrobble('stop', state['item'], state['progress'])
+    stop_time = time.time() - 1.5            # lo stop e' avvenuto al piu un ciclo di controllo fa
+    refreshed = False
+    shown = None
+    if state['changed']:
+        # spunta subito dalla cache locale: non si aspetta ne lo scrobble di script.trakt ne il download da Trakt
+        shown = _watched_snapshot()
+        if _get_float_prop(LAUNCH_PROP) >= stop_time:
+            # Kodi ha gia rilanciato il plugin allo stop (con il segno attivo, quindi dalla cache):
+            # un secondo refresh sarebbe solo un doppio ridisegno
+            _set_prop(REFRESH_PROP, time.time())
+            refreshed = True
+        else:
+            refreshed = _refresh_when_ready(expected=folder)
     # script.trakt invia la visione a Trakt qualche secondo dopo lo stop: si controlla ogni 2 secondi
-    # (solo last_activities, leggero) e appena Trakt segnala la novita si ridisegna la lista.
+    # (solo last_activities, leggero) per tenere i dati allineati. La lista si ridisegna una seconda volta
+    # solo se quella gia mostrata non conteneva quello che dice Trakt (altrimenti sarebbe un refresh inutile).
     # I dati possono essere aggiornati anche dal servizio: si confrontano i segni salvati
     sleep(1)
     for _ in range(30):
         sync_if_changed(force=True, full=False)
         if _stamps() != before:
-            # subito dopo lo stop la finestra puo essere ancora quella del video: si riprova per qualche secondo
-            for _ in range(10):
-                if _refresh_list():
-                    break
-                sleep(1)
+            if not refreshed or _watched_snapshot() != shown:
+                _refresh_when_ready(expected=folder)
             return
         sleep(2)
