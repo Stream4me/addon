@@ -1212,9 +1212,13 @@ def update_all(full=True):
     from time import sleep
     logger.debug()
     if full:
-        sleep(20)
+        # attesa interrompibile: con sleep il thread non si accorge della chiusura di Kodi e la blocca
+        monitor = xbmc.Monitor()
+        if monitor.waitForAbort(20):
+            return
         while xbmc.Player().isPlaying():
-            sleep(20)
+            if monitor.waitForAbort(20):
+                return
         sync_if_changed(force=True, full=True)
         return
 
