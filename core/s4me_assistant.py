@@ -858,7 +858,18 @@ def _get_flaresolverr(reset=False):
                 FlareSolverrManager(flaresolverr_url=url, session_id="cleanup").clear_flaresolverr_sessions()
             except Exception:
                 pass
-            manager = FlareSolverrManager(flaresolverr_url=url)
+            # Chromium di FlareSolverr esce solo in IPv4, come Kodi: il cookie resta valido
+            try:
+                from core import ipv4proxy
+                proxy = ipv4proxy.proxy_url()
+            except Exception as e:
+                logger.error("S4Me: proxy IPv4 non disponibile: %s" % e)
+                proxy = None
+            manager = FlareSolverrManager(flaresolverr_url=url, proxy=proxy)
+            if not manager.flaresolverr_session and proxy:
+                # versioni di FlareSolverr che rifiutano il proxy sulla sessione: si riprova senza
+                logger.info("S4Me: FlareSolverr, sessione con proxy non creata, riprovo senza")
+                manager = FlareSolverrManager(flaresolverr_url=url)
             if not manager.flaresolverr_session:
                 _flare_manager = None
                 return None

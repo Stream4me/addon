@@ -16,7 +16,7 @@ class FlareSolverrManager:
     Gestisce le richieste attraverso FlareSolverr per bypassare le protezioni Cloudflare
     """
     
-    def __init__(self, flaresolverr_url=None, session_id=None):
+    def __init__(self, flaresolverr_url=None, session_id=None, proxy=None):
         """
         Inizializza il manager FlareSolverr
         @param flaresolverr_url: URL del server FlareSolverr (default: http://localhost:8191/v1)
@@ -35,6 +35,9 @@ class FlareSolverrManager:
             # Crea nuova sessione solo se non fornita
             logger.info("FlareSolverr: Creating new session")
             session_create_request = {"cmd": "sessions.create"}
+            if proxy:
+                session_create_request["proxy"] = {"url": proxy}
+                logger.info("FlareSolverr: sessione con proxy IPv4 %s" % proxy)
             try:
                 session_create_response = self._post_request(session_create_request)
                 if session_create_response:
