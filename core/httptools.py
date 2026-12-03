@@ -466,7 +466,9 @@ def downloadpage(url, **opt):
                 if not opt.get('_s4me_retry'):
                     try:
                         from core import s4me_assistant
-                        if s4me_assistant.is_enabled():
+                        # Solo per i siti che hanno gia avuto Cloudflare: un errore di rete
+                        # su un sito normale non deve far partire l'Assistant
+                        if s4me_assistant.is_enabled() and s4me_assistant.domain_had_cloudflare(domain):
                             error_str = str(e).lower()
                             if 'name' in error_str or 'resolve' in error_str or 'connection' in error_str:
                                 logger.info("S4Me: errore connessione per %s, tento risoluzione CF" % domain)
