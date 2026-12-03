@@ -572,6 +572,17 @@ def is_app_alive():
 # ============================================================================
 
 # Pattern noti nelle pagine di challenge Cloudflare
+# Segni presenti solo nella pagina della verifica ("Just a moment...") di Cloudflare.
+# "challenge-platform" non basta: lo script /cdn-cgi/challenge-platform/ e' in tutti i siti dietro
+# Cloudflare (AnimeWorld), e c'e' anche nel blocco del firewall "Attention Required" (vidxgo),
+# che con l'app non si supera
+CF_CHALLENGE_MARKERS = [
+    "cf_chl_opt",
+    "cf-browser-verification",
+    "jschl_vc",
+    "jschl_answer",
+]
+
 CF_CHALLENGE_PATTERNS = [
     "cf-browser-verification",
     "cf_chl_opt",
@@ -610,16 +621,12 @@ def is_protection_detected(response):
         else:
             data = str(response)
 
-        # Controlla solo le prime porzioni della pagina
-        check_data = data[:5000].lower() if data else ""
-        
-        matches = 0
-        for pattern in CF_CHALLENGE_PATTERNS:
-            if pattern.lower() in check_data:
-                matches += 1
+        # La pagina della verifica e' piccola: basta l'inizio
+        check_data = data[:20000].lower() if data else ""
 
-        if matches >= 2:
-            logger.debug("S4Me: protezione CF rilevata (%d pattern trovati)" % matches)
+        found = [m for m in CF_CHALLENGE_MARKERS if m in check_data]
+        if found:
+            logger.debug("S4Me: verifica Cloudflare rilevata (%s)" % ", ".join(found))
             return True
 
         return False
@@ -764,40 +771,76 @@ def _apply_resolution(domain, resolved_domain, cookies_txt, user_agent):
 
 # ---------------------------------------------------------------- provider 1: app
 
+def _watch_click(domain, done):
+    """Mentre l'app lavora, avvisa in Kodi appena la verifica chiede di spuntare la casella."""
+    import json
+    bare = _bare(domain)
+    while not done.wait(1):
+        try:
+            need = json.loads(_http_get(get_base_url() + "/ping", 3)).get("needClick") or ""
+        except Exception:
+            continue
+        if need and _bare(need) == bare:
+            where = "" if is_local() else " su %s" % get_remote_ip()
+            logger.info("S4Me: %s chiede di spuntare la casella" % bare)
+            _notify("%s chiede di spuntare la casella: apro l'app%s" % (bare, where))
+            return
+
+
 def _resolve_with_app(domain):
     """Apre la pagina nella WebView dell'app (telefono o stesso dispositivo) e raccoglie i cookie."""
     import json
+    # Il lock serve solo a non avviare l'app due volte. Le richieste partono subito e si mettono
+    # in fila nell'app, che passa dall'una all'altra senza chiudersi e riaprirsi.
     with _app_lock:
-        if not _ensure_server_running():
-            logger.error("S4Me: app non raggiungibile, impossibile risolvere %s" % domain)
-            return False
-        target = "https://%s" % domain
-        query = "url=%s&time=%d&returnWhenCookieNameFound=%s" % (
-            _b64q(target), DEFAULT_RESOLVE_TIMEOUT, _b64q(target + "|" + CF_NAME))
-        url = get_base_url() + "/getSourceByPageFinished?" + query
-        for attempt in range(1, MAX_RESOLVE_RETRIES + 1):
-            try:
-                logger.info("S4Me: app, risoluzione %s (tentativo %d/%d)" % (domain, attempt, MAX_RESOLVE_RETRIES))
-                data = json.loads(_http_get(url, HTTP_READ_TIMEOUT))
-            except Exception as e:
-                logger.error("S4Me: app, errore per %s: %s" % (domain, e))
-                if attempt == MAX_RESOLVE_RETRIES:
-                    _notify_app_not_running()
-                else:
-                    time.sleep(2)
-                continue
-            if data.get("error"):
-                logger.error("S4Me: app, errore: %s" % data["error"])
-                return False
-            cookies = [c for c in data.get("cookies", []) if c.get("name")]
-            if not any(c["name"] == CF_NAME for c in cookies):
-                logger.error("S4Me: app, challenge non risolta per %s (titolo: %s)" % (domain, data.get("title", "")))
-                return False
-            resolved = _final_domain(domain, data.get("url", ""))
-            logger.info("S4Me: app, %s risolto" % resolved)
-            return _apply_resolution(domain, resolved, _cookies_to_netscape(resolved, cookies),
-                                     data.get("userAgent", ""))
+        alive = _ensure_server_running()
+    if not alive:
+        logger.error("S4Me: app non raggiungibile, impossibile risolvere %s" % domain)
         return False
+    target = "https://%s" % domain
+    query = "url=%s&time=%d&returnWhenCookieNameFound=%s" % (
+        _b64q(target), DEFAULT_RESOLVE_TIMEOUT, _b64q(target + "|" + CF_NAME))
+    url = get_base_url() + "/getSourceByPageFinished?" + query
+    app_opened = False
+    for attempt in range(1, MAX_RESOLVE_RETRIES + 1):
+        try:
+            logger.info("S4Me: app, risoluzione %s (tentativo %d/%d)" % (domain, attempt, MAX_RESOLVE_RETRIES))
+            # in fila dietro altre verifiche si puo aspettare piu del tempo di una sola
+            done = threading.Event()
+            watcher = threading.Thread(target=_watch_click, args=(domain, done))
+            watcher.daemon = True
+            watcher.start()
+            try:
+                data = json.loads(_http_get(url, HTTP_READ_TIMEOUT * 3))
+            finally:
+                done.set()
+        except Exception as e:
+            logger.error("S4Me: app, errore per %s: %s" % (domain, e))
+            if attempt == MAX_RESOLVE_RETRIES:
+                _notify_app_not_running()
+            else:
+                time.sleep(2)
+            continue
+        if data.get("error"):
+            logger.error("S4Me: app, errore: %s" % data["error"])
+            return False
+        cookies = [c for c in data.get("cookies", []) if c.get("name")]
+        if not any(c["name"] == CF_NAME for c in cookies):
+            logger.error("S4Me: app, challenge non risolta per %s (titolo: %s)" % (domain, data.get("title", "")))
+            # Forse la verifica chiede un clic: si apre l'app e si riprova una volta
+            if not app_opened:
+                app_opened = True
+                opened, msg = open_app()
+                logger.info("S4Me: app aperta per la verifica di %s: %s" % (domain, msg))
+                _notify("Completa la verifica di %s sull'app" % domain if opened else msg)
+                if opened:
+                    continue
+            return False
+        resolved = _final_domain(domain, data.get("url", ""))
+        logger.info("S4Me: app, %s risolto" % resolved)
+        return _apply_resolution(domain, resolved, _cookies_to_netscape(resolved, cookies),
+                                 data.get("userAgent", ""))
+    return False
 
 
 # ---------------------------------------------------------------- provider 2: FlareSolverr
@@ -1221,6 +1264,33 @@ def _ensure_server_running():
             return False
 
 
+def open_app():
+    """Apre la schermata dell'app. Restituisce (riuscito, messaggio).
+
+    Con Kodi su Android e l'app sullo stesso dispositivo usa StartAndroidActivity.
+    Con l'app su un altro dispositivo (es. Kodi sul PC, app sulla Fire Stick) lo chiede
+    all'app stessa con /open: funziona se l'app e attiva in sottofondo.
+    """
+    if _is_android() and is_local():
+        import xbmc
+        xbmc.executebuiltin('StartAndroidActivity("com.s4me.assistant","","","com.s4me.assistant.MainActivity")')
+        return True, "Apertura app..."
+    ip = get_remote_ip() or "127.0.0.1"
+    try:
+        import json
+        risposta = json.loads(_http_get(get_base_url() + "/open", 10))
+    except Exception as e:
+        if '404' in str(e):
+            return False, "Aggiorna l'app su %s: questa versione non si apre a distanza" % ip
+        logger.info("S4Me: /open non riuscito su %s: %s" % (ip, e))
+        return False, "L'app non risponde su %s: aprila sul dispositivo" % ip
+    if risposta.get("opened"):
+        return True, "App aperta su %s" % ip
+    if not risposta.get("permission", True):
+        return False, "Su %s apri l'app, menu Apertura da Kodi, e consenti" % ip
+    return False, "L'app su %s non si e aperta: aprila sul dispositivo" % ip
+
+
 # Flag per evitare notifiche ripetute nella stessa sessione
 _app_not_running_notified = False
 
@@ -1240,6 +1310,14 @@ def _notify_app_not_running():
             xbmcgui.NOTIFICATION_WARNING,
             8000  # 8 secondi
         )
+    except Exception:
+        pass
+
+
+def _notify(msg):
+    try:
+        import xbmcgui
+        xbmcgui.Dialog().notification("S4Me Assistant", msg, xbmcgui.NOTIFICATION_INFO, 8000)
     except Exception:
         pass
 
@@ -1347,19 +1425,23 @@ def pre_resolve_domains(channels_list, timeout=120):
     results = {}
     start_time = time.time()
 
-    for domain in domains_to_resolve:
-        if time.time() - start_time > timeout:
-            logger.error("S4Me: timeout globale pre-risoluzione raggiunto")
-            for d in domains_to_resolve:
-                if d not in results:
-                    results[d] = False
-            break
+    # Tutti i domini insieme: le richieste si mettono in fila nell'app, che le risolve una dopo
+    # l'altra senza chiudersi e riaprirsi tra una e l'altra
+    def _one(d):
+        results[d] = ensure_domain_ready(d)
+        if not results[d]:
+            logger.error("S4Me: pre-risoluzione fallita per %s" % d)
 
-        result = ensure_domain_ready(domain)
-        results[domain] = result
-
-        if not result:
-            logger.error("S4Me: pre-risoluzione fallita per %s" % domain)
+    threads = [threading.Thread(target=_one, args=(d,)) for d in domains_to_resolve]
+    for t in threads:
+        t.daemon = True
+        t.start()
+    for t in threads:
+        t.join(max(0, timeout - (time.time() - start_time)))
+    for d in domains_to_resolve:
+        if d not in results:
+            logger.error("S4Me: timeout globale pre-risoluzione raggiunto per %s" % d)
+            results[d] = False
 
     resolved = sum(1 for v in results.values() if v)
     logger.info("S4Me: pre-risoluzione completata: %d/%d domini pronti" 
@@ -1388,6 +1470,12 @@ def _get_domain_for_channel(channel_name):
         pass
     
     return None
+
+
+def domain_had_cloudflare(domain):
+    """True se per questo dominio (o il suo fallback) e gia stato salvato un cf_clearance."""
+    effective = get_effective_domain(domain)
+    return _has_expired_cf_cookie(domain) or (effective != domain and _has_expired_cf_cookie(effective))
 
 
 def _has_expired_cf_cookie(domain):

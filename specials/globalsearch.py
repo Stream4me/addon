@@ -83,6 +83,8 @@ class SearchWindow(xbmcgui.WindowXML):
     def start(self, item, thActions=None):
         logger.debug()
         self.exit = False
+        # True quando search() ha finito di mostrare tutti i risultati
+        self.searchDone = False
         self.item = item
         self.type = self.item.mode
         self.channels = []
@@ -149,20 +151,17 @@ class SearchWindow(xbmcgui.WindowXML):
                 logger.error(traceback.format_exc())
 
     def getActions(self):
-        # return immediately all actions that are already loadead
-        for action in self.searchActions:
-            yield action
-        # wait and return as getActionsThread load
-        lastLen = len(self.searchActions)
-        logger.debug('LAST LEN:', lastLen)
-        while self.thActions.is_alive() or lastLen < len(self.searchActions):
-            while len(self.searchActions) == lastLen:
-                if not self.thActions.is_alive():
-                    return
-                # time.sleep(0.1)
-            yield self.searchActions[lastLen - 1]
-            lastLen = len(self.searchActions)
-            logger.debug(lastLen)
+        # Ogni ricerca una sola volta, comprese quelle che getActionsThread aggiunge mentre si cerca gia:
+        # prima, se ne arrivavano piu insieme, alcune si saltavano (ToonItalia spariva dalla ricerca globale)
+        n = 0
+        while True:
+            alive = self.thActions.is_alive()
+            while n < len(self.searchActions):
+                yield self.searchActions[n]
+                n += 1
+            if not alive:
+                return
+            time.sleep(0.05)
 
     def select(self):
         logger.debug()
@@ -319,7 +318,9 @@ class SearchWindow(xbmcgui.WindowXML):
                 percent = 0
             self.PROGRESS.setPercent(percent)
             self.COUNT.setText('%s/%s [%s"]' % (self.count, len(self.searchActions), int(time.time() - self.time)))
-            if percent == 100 and not self.thActions.is_alive():
+            # si svuota solo a ricerca finita: prima il timer poteva svuotare la lista mentre
+            # arrivavano ancora gli ultimi risultati, e la fila dei canali restava vuota
+            if percent == 100 and not self.thActions.is_alive() and self.searchDone:
                 self.channels = []
                 self.moduleDict = {}
                 self.searchActions = []
@@ -337,24 +338,34 @@ class SearchWindow(xbmcgui.WindowXML):
     def search(self):
         logger.debug()
         self.count = 0
+        self.searchDone = False
         self.LOADING.setVisible(True)
         Thread(target=self.timer).start()
 
+        import time as _time
+        search_start = _time.time()
+
         # --- S4Me Assistant: pre-risoluzione domini ---
-        try:
-            from core import s4me_assistant
-            if s4me_assistant.is_enabled():
-                # Attendi che la lista canali sia pronta
-                self.thActions.join()
-                # Estrai i nomi dei canali dalle searchActions caricate
-                channel_names = list(set(a.channel for a in self.searchActions))
-                if channel_names:
-                    logger.info("S4Me: avvio pre-risoluzione per %d canali" % len(channel_names))
-                    s4me_assistant.pre_resolve_domains(channel_names)
-        except ImportError:
-            pass
-        except Exception as e:
-            logger.error("S4Me pre-resolve error: %s" % str(e))
+        # In sottofondo: i canali senza Cloudflare cercano subito, quelli con Cloudflare
+        # aspettano solo la verifica del proprio sito (lock per dominio in s4me_assistant)
+        def _pre_resolve():
+            try:
+                from core import s4me_assistant
+                if s4me_assistant.is_enabled():
+                    # Attendi che la lista canali sia pronta
+                    self.thActions.join()
+                    # Estrai i nomi dei canali dalle searchActions caricate
+                    channel_names = list(set(a.channel for a in self.searchActions))
+                    if channel_names:
+                        logger.info("S4Me: avvio pre-risoluzione per %d canali" % len(channel_names))
+                        s4me_assistant.pre_resolve_domains(channel_names)
+            except ImportError:
+                pass
+            except Exception as e:
+                logger.error("S4Me pre-resolve error: %s" % str(e))
+        pre = Thread(target=_pre_resolve)
+        pre.daemon = True
+        pre.start()
         # --- Fine S4Me Assistant ---
 
         try:
@@ -380,6 +391,8 @@ class SearchWindow(xbmcgui.WindowXML):
             import traceback
             logger.error(traceback.format_exc())
         self.count = len(self.searchActions)
+        self.searchDone = True
+        logger.info("Ricerca globale finita in %.1f s (%d canali)" % (_time.time() - search_start, self.count))
 
     def get_channel_results(self, searchAction):
         def channel_search(text):
@@ -456,7 +469,14 @@ class SearchWindow(xbmcgui.WindowXML):
         return it
 
     def update(self, channel, valid, results):
+        # il lock si rilascia sempre, anche se l'aggiornamento va in errore: altrimenti la finestra si blocca
         update_lock.acquire()
+        try:
+            self._update(channel, valid, results)
+        finally:
+            update_lock.release()
+
+    def _update(self, channel, valid, results):
         self.LOADING.setVisible(False)
         if self.exit:
             return
@@ -530,7 +550,6 @@ class SearchWindow(xbmcgui.WindowXML):
                     if result: items.append(self.makeItem(result))
                 self.RESULTS.reset()
                 self.RESULTS.addItems(items)
-        update_lock.release()
 
     def onInit(self):
         self.time = time.time()
@@ -597,18 +616,24 @@ class SearchWindow(xbmcgui.WindowXML):
             pos = self.CHANNELS.getSelectedPosition()
             self.CHANNELS.selectItem(pos)
 
-        elif action in [LEFT, RIGHT, MOUSEMOVE] and focus in [CHANNELS] and self.CHANNELS.isVisible():
+        elif action in [LEFT, RIGHT, MOUSEMOVE] and focus in [CHANNELS] and self.CHANNELS.isVisible()                 and self.CHANNELS.getSelectedItem():
+            # senza rilascio sicuro un errore qui lasciava il lock preso e il telecomando non rispondeva piu
             update_lock.acquire()
-            items = []
-            name = self.CHANNELS.getSelectedItem().getLabel()
-            subpos = int(self.CHANNELS.getSelectedItem().getProperty('position'))
-            channelResults = self.CHANNELS.getListItem(self.results[name]).getProperty('items').split('|')
-            for result in channelResults:
-                if result: items.append(self.makeItem(result))
-            self.RESULTS.reset()
-            self.RESULTS.addItems(items)
-            self.RESULTS.selectItem(subpos)
-            update_lock.release()
+            try:
+                items = []
+                name = self.CHANNELS.getSelectedItem().getLabel()
+                subpos = int(self.CHANNELS.getSelectedItem().getProperty('position'))
+                channelResults = self.CHANNELS.getListItem(self.results[name]).getProperty('items').split('|')
+                for result in channelResults:
+                    if result: items.append(self.makeItem(result))
+                self.RESULTS.reset()
+                self.RESULTS.addItems(items)
+                self.RESULTS.selectItem(subpos)
+            except Exception:
+                import traceback
+                logger.error(traceback.format_exc())
+            finally:
+                update_lock.release()
 
         elif (action in [DOWN] and focus in [BACK, CLOSE, MENU]) or focus not in [BACK, CLOSE, MENU, SERVERLIST, EPISODESLIST, RESULTS, CHANNELS]:
             if self.SERVERS.isVisible(): self.setFocusId(SERVERLIST)
@@ -639,7 +664,7 @@ class SearchWindow(xbmcgui.WindowXML):
 
         if self.RESULTS.getSelectedItem(): search = self.RESULTS.getSelectedItem().getProperty('search')
         else: search = None
-        if control_id in [CHANNELS]:
+        if control_id in [CHANNELS] and self.CHANNELS.getSelectedItem():
             items = []
             name = self.CHANNELS.getSelectedItem().getLabel()
             subpos = int(self.CHANNELS.getSelectedItem().getProperty('position'))
