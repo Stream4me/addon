@@ -110,6 +110,14 @@ class SearchWindow(xbmcgui.WindowXML):
         self.lastSearch()
         if not self.item.text: return
 
+        # S4Me Assistant: se c'e una nuova versione dell'app si propone l'aggiornamento
+        # prima di partire, cosi la ricerca non resta ferma sulla domanda dell'app
+        try:
+            from core import s4me_assistant
+            s4me_assistant.check_app_update_before_search()
+        except Exception as e:
+            logger.error("S4Me: controllo aggiornamento app: %s" % e)
+
         self.doModal()
 
     def lastSearch(self):
