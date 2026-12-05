@@ -165,6 +165,18 @@ def run(item=None):
             except Exception as e:
                 platformtools.dialog_notification("S4Me Assistant", "Errore: " + str(e), time=4000, sound=False)
 
+        # S4Me Assistant: elimina tutti i cookie, di Kodi e dell'app
+        elif item.action == "s4me_clear_all_cookies":
+            import xbmc
+            xbmc.executebuiltin('Dialog.Close(addonsettings)')
+            if platformtools.dialog_yesno("S4Me Assistant", "Eliminare tutti i cookie salvati da S4Me e quelli dell'app?\nAlla prossima apertura i siti protetti rifaranno la verifica."):
+                try:
+                    from core import s4me_assistant
+                    removed, msg = s4me_assistant.clear_all_cookies(all_sites=True)
+                    platformtools.dialog_notification("S4Me Assistant", msg, time=4000, sound=False)
+                except Exception as e:
+                    platformtools.dialog_notification("S4Me Assistant", "Errore: " + str(e), time=4000, sound=False)
+
         # S4Me Assistant: test connessione
         elif item.action == "s4me_test":
             import xbmc
