@@ -542,6 +542,24 @@ def downloadpage(url, **opt):
         logger.info("CloudFlare rilevato per %s (codice %s, tentativo di retry S4Me: %s) - proxy workers disabilitati, in attesa di S4Me Assistant"
                     % (domain, response_code, bool(opt.get('_s4me_retry'))))
 
+        # --- S4Me Assistant: Kodi rifiutato anche con il cookie dell'app, la pagina la apre l'app ---
+        if not opt.get('only_headers', False):
+            try:
+                from core import s4me_assistant
+                if s4me_assistant.is_enabled():
+                    if opt.get('_s4me_retry'):
+                        # cookie appena preso dall'app e gia rifiutato: inutile rifare la verifica
+                        s4me_assistant.remember_app_pages(domain)
+                    if s4me_assistant.use_app_pages(domain):
+                        page = s4me_assistant.fetch_page_with_app(url)
+                        if page:
+                            response['data'], response['url'] = page
+                            response_code = 200
+                            opt['_s4me_retry'] = True
+            except Exception as e:
+                logger.error("S4Me: errore pagina dall'app: %s" % str(e))
+        # --- Fine S4Me Assistant ---
+
     # --- S4Me Assistant: retry dopo protezione CF ---
     if response_code in [200, 403, 429, 503] and not opt.get('_s4me_retry') and not opt.get('CF'):
         try:
