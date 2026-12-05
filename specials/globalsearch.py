@@ -345,6 +345,15 @@ class SearchWindow(xbmcgui.WindowXML):
         import time as _time
         search_start = _time.time()
 
+        # S4Me Assistant: durante la ricerca globale le verifiche Cloudflare hanno un solo
+        # tentativo breve e i siti con verifica non completata si saltano per qualche minuto
+        s4me = None
+        try:
+            from core import s4me_assistant as s4me
+            s4me.global_search_begin()
+        except Exception:
+            s4me = None
+
         # --- S4Me Assistant: pre-risoluzione domini ---
         # In sottofondo: i canali senza Cloudflare cercano subito, quelli con Cloudflare
         # aspettano solo la verifica del proprio sito (lock per dominio in s4me_assistant)
@@ -390,6 +399,9 @@ class SearchWindow(xbmcgui.WindowXML):
         except:
             import traceback
             logger.error(traceback.format_exc())
+        finally:
+            if s4me:
+                s4me.global_search_end()
         self.count = len(self.searchActions)
         self.searchDone = True
         logger.info("Ricerca globale finita in %.1f s (%d canali)" % (_time.time() - search_start, self.count))
