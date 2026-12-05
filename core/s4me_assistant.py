@@ -74,6 +74,12 @@ DEFAULT_RESOLVE_TIMEOUT = 120000
 # Massimo numero di tentativi per risolvere un dominio
 MAX_RESOLVE_RETRIES = 3
 
+# Ricerca globale: attesa per la verifica di un sito (millisecondi), con un solo tentativo
+GLOBAL_SEARCH_RESOLVE_TIMEOUT = 60000
+
+# Ricerca globale: per questo tempo (secondi) si salta un sito la cui verifica non e stata completata
+FAILED_SKIP_SECONDS = 300
+
 # Soglia heartbeat: se piu vecchio di N secondi, app considerata non attiva
 HEARTBEAT_MAX_AGE = 60
 
@@ -153,6 +159,38 @@ def _set_fallback(original, effective):
     """Registra un mapping fallback e lo salva su disco."""
     _domain_fallback_map[original] = effective
     _save_fallback_map()
+
+
+# Ricerca globale in corso (contatore) e siti con verifica non completata {dominio: fino a quando saltarlo}
+_global_search_count = 0
+_global_search_lock = threading.Lock()
+_failed_until = {}
+
+
+def global_search_begin():
+    """Da chiamare all'inizio della ricerca globale."""
+    global _global_search_count
+    with _global_search_lock:
+        _global_search_count += 1
+
+
+def global_search_end():
+    """Da chiamare alla fine della ricerca globale."""
+    global _global_search_count
+    with _global_search_lock:
+        _global_search_count = max(0, _global_search_count - 1)
+
+
+def in_global_search():
+    return _global_search_count > 0
+
+
+def _mark_failed(domain):
+    _failed_until[domain] = time.time() + FAILED_SKIP_SECONDS
+
+
+def _recently_failed(domain):
+    return _failed_until.get(domain, 0) > time.time()
 
 
 def _get_domain_lock(domain):
@@ -797,14 +835,20 @@ def _resolve_with_app(domain):
     if not alive:
         logger.error("S4Me: app non raggiungibile, impossibile risolvere %s" % domain)
         return False
+    # In ricerca globale nessuno sta guardando l'app: un solo tentativo con attesa breve,
+    # senza riaprire l'app, cosi una casella non spuntata non tiene ferma la ricerca
+    global_search = in_global_search()
+    wait_ms = GLOBAL_SEARCH_RESOLVE_TIMEOUT if global_search else DEFAULT_RESOLVE_TIMEOUT
+    attempts = 1 if global_search else MAX_RESOLVE_RETRIES
     target = "https://%s" % domain
     query = "url=%s&time=%d&returnWhenCookieNameFound=%s" % (
-        _b64q(target), DEFAULT_RESOLVE_TIMEOUT, _b64q(target + "|" + CF_NAME))
+        _b64q(target), wait_ms, _b64q(target + "|" + CF_NAME))
     url = get_base_url() + "/getSourceByPageFinished?" + query
     app_opened = False
-    for attempt in range(1, MAX_RESOLVE_RETRIES + 1):
+    for attempt in range(1, attempts + 1):
         try:
-            logger.info("S4Me: app, risoluzione %s (tentativo %d/%d)" % (domain, attempt, MAX_RESOLVE_RETRIES))
+            logger.info("S4Me: app, risoluzione %s (tentativo %d/%d%s)"
+                        % (domain, attempt, attempts, ", ricerca globale" if global_search else ""))
             # in fila dietro altre verifiche si puo aspettare piu del tempo di una sola
             done = threading.Event()
             watcher = threading.Thread(target=_watch_click, args=(domain, done))
@@ -816,8 +860,9 @@ def _resolve_with_app(domain):
                 done.set()
         except Exception as e:
             logger.error("S4Me: app, errore per %s: %s" % (domain, e))
-            if attempt == MAX_RESOLVE_RETRIES:
-                _notify_app_not_running()
+            if attempt == attempts:
+                if not global_search:
+                    _notify_app_not_running()
             else:
                 time.sleep(2)
             continue
@@ -828,7 +873,8 @@ def _resolve_with_app(domain):
         if not any(c["name"] == CF_NAME for c in cookies):
             logger.error("S4Me: app, challenge non risolta per %s (titolo: %s)" % (domain, data.get("title", "")))
             # Forse la verifica chiede un clic: si apre l'app e si riprova una volta
-            if not app_opened:
+            # (non in ricerca globale: si va avanti con gli altri canali)
+            if not app_opened and not global_search:
                 app_opened = True
                 opened, msg = open_app()
                 logger.info("S4Me: app aperta per la verifica di %s: %s" % (domain, msg))
@@ -1195,8 +1241,23 @@ def ensure_domain_ready(domain, stale_before=0):
             load_domain_cookies(effective, force=True)
             return True
 
+        # In ricerca globale un sito con verifica non completata da poco si salta: senza questo
+        # ogni nuova richiesta allo stesso sito faceva ripartire tutta l'attesa
+        global_search = in_global_search()
+        if global_search and (_recently_failed(domain) or (effective != domain and _recently_failed(effective))):
+            logger.info("S4Me: %s saltato in ricerca globale: verifica non completata da meno di %d minuti"
+                        % (domain, FAILED_SKIP_SECONDS // 60))
+            return False
+
         # Tenta la risoluzione (app, FlareSolverr o entrambi, secondo le impostazioni)
         result = resolve_domain(domain)
+        if result:
+            _failed_until.pop(domain, None)
+        else:
+            _mark_failed(domain)
+            if global_search:
+                logger.info("S4Me: %s, verifica non completata: in ricerca globale si salta per %d minuti"
+                            % (domain, FAILED_SKIP_SECONDS // 60))
         return result
 
     finally:
