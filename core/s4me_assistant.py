@@ -1363,6 +1363,162 @@ def open_app():
     return False, "L'app su %s non si e aperta: aprila sul dispositivo" % ip
 
 
+# ---------------------------------------------------------------- aggiornamento dell'app
+
+APP_UPDATE_JSON = "https://github.com/aandroide/Assistant/releases/download/latest/update.json"
+# quanto si aspetta l'aggiornamento prima di far partire comunque la ricerca
+APP_UPDATE_WAIT = 180
+# la release si ricontrolla dopo 30 minuti; con "Dopo" la stessa versione non si richiede per 24 ore
+APP_UPDATE_CHECK_EVERY = 30 * 60
+APP_UPDATE_SKIP_HOURS = 24
+
+
+def _app_update_file():
+    # fuori dalla cartella dei cookie, che "Elimina tutti i cookie" svuota
+    return os.path.join(config.get_data_path(), "app_update.json")
+
+
+def _load_app_update():
+    import json
+    try:
+        with open(_app_update_file(), "r") as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def _save_app_update(data):
+    import json
+    try:
+        path = _app_update_file()
+        folder = os.path.dirname(path)
+        if not os.path.isdir(folder):
+            os.makedirs(folder)
+        with open(path, "w") as f:
+            json.dump(data, f)
+    except Exception as e:
+        logger.error("S4Me: salvataggio stato aggiornamento app: %s" % e)
+
+
+def _version_code(name):
+    """1.0.N -> 4000 + N, come i versionCode dell'app. 0 se il nome non e di quella forma."""
+    m = re.match(r"^1\.0\.(\d+)", name or "")
+    return 4000 + int(m.group(1)) if m else 0
+
+
+def _latest_app_release():
+    """(versionCode, versionName) dell'ultima release dell'app, con la cache di 30 minuti."""
+    import json
+    data = _load_app_update()
+    if time.time() - data.get("checked", 0) < APP_UPDATE_CHECK_EVERY and data.get("code"):
+        return data["code"], data.get("name", "")
+    m = json.loads(_http_get(APP_UPDATE_JSON, HTTP_CONNECT_TIMEOUT))
+    if m.get("applicationId") != "com.s4me.assistant":
+        return 0, ""
+    data.update({"checked": time.time(), "code": int(m.get("versionCode", 0)),
+                 "name": m.get("versionName", "")})
+    _save_app_update(data)
+    return data["code"], data["name"]
+
+
+def _ask_app_update(name):
+    """Chiede se aggiornare: True per aggiornare ora, False per dopo.
+    Le novita le mostra l'app nella sua finestra di aggiornamento."""
+    import xbmcgui
+    return bool(xbmcgui.Dialog().yesno(
+        "S4Me Assistant %s" % name,
+        "C'è una nuova versione dell'app. Aggiornarla ora? La ricerca partirà dopo l'aggiornamento.",
+        nolabel="Dopo", yeslabel="Aggiorna"))
+
+
+def _wait_app_update(installed, name):
+    """Chiede all'app di aggiornarsi e aspetta che risponda con la nuova versione."""
+    import json
+    import xbmcgui
+    ip = get_remote_ip() or "127.0.0.1"
+    try:
+        risposta = json.loads(_http_get(get_base_url() + "/update", 10))
+        hint = "" if risposta.get("opened") else "Apri l'app su %s: l'aggiornamento parte da solo." % ip
+    except Exception as e:
+        # versioni fino alla 1.0.11: niente /update, si apre l'app e si aggiorna da li
+        logger.info("S4Me: /update non disponibile (%s), apro l'app" % e)
+        opened, msg = open_app()
+        hint = "Nell'app scegli Cerca aggiornamenti e poi Installa." if opened else msg
+    progress = xbmcgui.DialogProgress()
+    progress.create("Aggiornamento di S4Me Assistant", "Avvio dell'aggiornamento...")
+    start = time.time()
+    done = False
+    later = False
+    try:
+        while time.time() - start < APP_UPDATE_WAIT:
+            if progress.iscanceled():
+                logger.info("S4Me: attesa aggiornamento app annullata")
+                break
+            try:
+                ping = json.loads(_http_get(get_base_url() + "/ping", 3))
+                code = ping.get("versionCode") or _version_code(ping.get("assistantVersion", ""))
+                if code > installed:
+                    done = True
+                    logger.info("S4Me: app aggiornata alla %s" % ping.get("assistantVersion", ""))
+                    break
+                state = (ping.get("update") or "").replace("Aggiornamenti: ", "")
+                if state.startswith("sei alla versione") or state.startswith("rimandato"):
+                    logger.info("S4Me: aggiornamento app non fatto (%s)" % state)
+                    later = state.startswith("rimandato")
+                    break
+                if not state:
+                    state = "In attesa dell'app..."
+            except Exception:
+                state = "Installazione: l'app si sta riavviando..."
+            text = "%s\nSul dispositivo dell'app scegli Installa e conferma." % state
+            if hint:
+                text += "\n" + hint
+            elapsed = time.time() - start
+            progress.update(int(elapsed * 100 / APP_UPDATE_WAIT), text)
+            time.sleep(2)
+    finally:
+        progress.close()
+    global _server_confirmed_alive
+    _server_confirmed_alive = False
+    if done:
+        _notify("App aggiornata alla %s" % name)
+    elif later:
+        _notify("Aggiornamento dell'app rimandato")
+    else:
+        _notify("Aggiornamento dell'app non completato: la ricerca parte lo stesso")
+    return done
+
+
+def check_app_update_before_search():
+    """Prima della ricerca globale: se c'e una nuova versione dell'app chiede se aggiornarla
+    e, se si, aspetta che l'aggiornamento finisca. La ricerca parte comunque dopo."""
+    import json
+    try:
+        if not is_enabled() or get_cf_method() == "flaresolverr" or not get_base_url():
+            return
+        try:
+            ping = json.loads(_http_get(get_base_url() + "/ping", 2))
+        except Exception:
+            return  # app non raggiungibile: ci pensano i controlli della ricerca
+        installed = ping.get("versionCode") or _version_code(ping.get("assistantVersion", ""))
+        if not installed:
+            return
+        latest, name = _latest_app_release()
+        if latest <= installed:
+            return
+        data = _load_app_update()
+        if data.get("skip_code") == latest and data.get("skip_until", 0) > time.time():
+            return
+        logger.info("S4Me: app %s, disponibile la %s" % (ping.get("assistantVersion", ""), name))
+        if _ask_app_update(name):
+            _wait_app_update(installed, name)
+        else:
+            data.update({"skip_code": latest, "skip_until": time.time() + APP_UPDATE_SKIP_HOURS * 3600})
+            _save_app_update(data)
+    except Exception as e:
+        logger.error("S4Me: controllo aggiornamento app: %s" % e)
+
+
 # Flag per evitare notifiche ripetute nella stessa sessione
 _app_not_running_notified = False
 
@@ -1725,10 +1881,31 @@ def cleanup_expired_cookies():
         logger.info("S4Me: rimossi %d file cookie scaduti" % cleaned)
 
 
-def clear_all_cookies():
-    """Elimina TUTTI i cookie e gli User-Agent salvati da S4Me Assistant.
+def clear_app_cookies():
+    """Chiede a S4Me Assistant di eliminare i cookie del suo browser.
+    Senza questo l'app riusa il cookie di Cloudflare ancora valido e la verifica non riparte.
+
+    Returns:
+        True se l'app ha risposto, False se non e attiva o non risponde
+    """
+    if not is_enabled() or get_cf_method() == "flaresolverr":
+        return False
+    try:
+        _http_get(get_base_url() + "/clearCookies", 5)
+        logger.info("S4Me: cookie dell'app eliminati")
+        return True
+    except Exception as e:
+        logger.info("S4Me: cookie dell'app non eliminati: %s" % e)
+        return False
+
+
+def clear_all_cookies(all_sites=False):
+    """Elimina TUTTI i cookie e gli User-Agent salvati da S4Me Assistant, anche quelli dell'app.
     Da usare quando i cookie salvati sono invalidi e causano problemi.
-    
+
+    Args:
+        all_sites: elimina anche tutti gli altri cookie salvati da S4Me (cookies.dat), non solo cf_clearance
+
     Returns:
         tuple (removed_count, message)
     """
@@ -1769,7 +1946,7 @@ def clear_all_cookies():
         from core import httptools
         to_remove = []
         for cookie in httptools.cj:
-            if cookie.name == "cf_clearance":
+            if all_sites or cookie.name == "cf_clearance":
                 to_remove.append(cookie)
         for cookie in to_remove:
             httptools.cj.clear(cookie.domain, cookie.path, cookie.name)
@@ -1779,9 +1956,119 @@ def clear_all_cookies():
     except Exception:
         pass
 
-    msg = "Eliminati %d cookie/file S4Me" % removed if removed else "Nessun cookie S4Me trovato"
+    # 5. Cookie del browser dell'app
+    app_cleared = clear_app_cookies()
+    if app_cleared:
+        msg = ("Eliminati %d cookie S4Me e quelli dell'app" % removed if removed
+               else "Eliminati i cookie dell'app (in S4Me non ce n'erano)")
+    else:
+        msg = "Eliminati %d cookie S4Me" % removed if removed else "Nessun cookie S4Me da eliminare"
+        if is_enabled() and get_cf_method() != "flaresolverr":
+            msg += "; app non raggiungibile"
+    # le pagine scaricate dall'app ripartono da zero insieme ai cookie
+    _save_app_pages({})
     logger.info("S4Me: %s" % msg)
     return removed, msg
+
+
+# ============================================================================
+# PAGINE SCARICATE DALL'APP
+# ============================================================================
+# Alcuni siti, dopo la casella da spuntare, rifiutano a Kodi il cookie appena preso dall'app,
+# mentre l'app lo usa senza problemi (visto con toonitalia.xyz da un PC con l'app su un telefono
+# Xiaomi, dicembre 2026). In quel caso la pagina la apre l'app e Kodi usa quella.
+
+# per quante ore un sito resta tra quelli da aprire con l'app
+APP_PAGES_HOURS = 6
+# attesa massima per una pagina aperta dall'app (ms): basta per una casella da spuntare
+APP_PAGE_TIMEOUT = 60000
+# l'app viene davanti solo se la pagina non si apre entro questo tempo (ms), cioe se compare
+# una verifica: di solito con il cookie valido si apre in 3-4 s e l'app resta dietro
+APP_PAGE_SHOW_AFTER = 5000
+
+
+def _app_pages_file():
+    return os.path.join(config.get_data_path(), "cookies", "app_pages.json")
+
+
+def _load_app_pages():
+    import json
+    try:
+        with open(_app_pages_file(), "r") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _save_app_pages(data):
+    import json
+    try:
+        path = _app_pages_file()
+        if not data:
+            if os.path.isfile(path):
+                os.remove(path)
+            return
+        if not os.path.isdir(os.path.dirname(path)):
+            os.makedirs(os.path.dirname(path))
+        with open(path, "w") as f:
+            json.dump(data, f)
+    except Exception as e:
+        logger.info("S4Me: elenco pagine dall'app non salvato: %s" % e)
+
+
+def use_app_pages(domain):
+    """True se per questo sito Kodi viene rifiutato anche con il cookie dell'app
+    e le pagine vanno chieste all'app."""
+    since = _load_app_pages().get(_bare(domain))
+    return bool(since) and time.time() - since < APP_PAGES_HOURS * 3600
+
+
+def remember_app_pages(domain):
+    data = _load_app_pages()
+    now = time.time()
+    data = dict((d, t) for d, t in data.items() if now - t < APP_PAGES_HOURS * 3600)
+    if _bare(domain) not in data:
+        logger.info("S4Me: %s rifiuta a Kodi il cookie dell'app, per %d ore le pagine le apre l'app"
+                    % (_bare(domain), APP_PAGES_HOURS))
+    data[_bare(domain)] = now
+    _save_app_pages(data)
+
+
+def fetch_page_with_app(url):
+    """Fa aprire all'app la pagina esatta e ne restituisce il contenuto.
+
+    Returns:
+        (html, url finale) oppure None se l'app non c'e o la pagina non si apre
+    """
+    import json
+    if not is_enabled() or get_cf_method() == "flaresolverr":
+        return None
+    with _app_lock:
+        alive = _ensure_server_running()
+    if not alive:
+        logger.info("S4Me: app non raggiungibile, pagina non scaricata: %s" % url)
+        return None
+    query = "url=%s&time=%d&showAfter=%d" % (_b64q(url), APP_PAGE_TIMEOUT, APP_PAGE_SHOW_AFTER)
+    start = time.time()
+    try:
+        data = json.loads(_http_get(get_base_url() + "/getSourceByPageFinished?" + query,
+                                    APP_PAGE_TIMEOUT / 1000.0 + 15))
+    except Exception as e:
+        logger.info("S4Me: pagina dall'app non arrivata (%s): %s" % (e, url))
+        return None
+    html = ""
+    final_url = data.get("url") or url
+    for src in data.get("htmlSources") or []:
+        if src.get("source"):
+            html = src["source"]
+            final_url = src.get("url") or final_url
+            break
+    if not data.get("solved") or not html:
+        logger.info("S4Me: l'app non ha aperto la pagina (titolo: %s): %s" % (data.get("title", ""), url))
+        return None
+    logger.info("S4Me: pagina aperta dall'app in %.1f s: %s" % (time.time() - start, url))
+    return html, final_url
 
 
 # ============================================================================
