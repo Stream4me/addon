@@ -1725,10 +1725,31 @@ def cleanup_expired_cookies():
         logger.info("S4Me: rimossi %d file cookie scaduti" % cleaned)
 
 
-def clear_all_cookies():
-    """Elimina TUTTI i cookie e gli User-Agent salvati da S4Me Assistant.
+def clear_app_cookies():
+    """Chiede a S4Me Assistant di eliminare i cookie del suo browser.
+    Senza questo l'app riusa il cookie di Cloudflare ancora valido e la verifica non riparte.
+
+    Returns:
+        True se l'app ha risposto, False se non e attiva o non risponde
+    """
+    if not is_enabled() or get_cf_method() == "flaresolverr":
+        return False
+    try:
+        _http_get(get_base_url() + "/clearCookies", 5)
+        logger.info("S4Me: cookie dell'app eliminati")
+        return True
+    except Exception as e:
+        logger.info("S4Me: cookie dell'app non eliminati: %s" % e)
+        return False
+
+
+def clear_all_cookies(all_sites=False):
+    """Elimina TUTTI i cookie e gli User-Agent salvati da S4Me Assistant, anche quelli dell'app.
     Da usare quando i cookie salvati sono invalidi e causano problemi.
-    
+
+    Args:
+        all_sites: elimina anche tutti gli altri cookie salvati da S4Me (cookies.dat), non solo cf_clearance
+
     Returns:
         tuple (removed_count, message)
     """
@@ -1769,7 +1790,7 @@ def clear_all_cookies():
         from core import httptools
         to_remove = []
         for cookie in httptools.cj:
-            if cookie.name == "cf_clearance":
+            if all_sites or cookie.name == "cf_clearance":
                 to_remove.append(cookie)
         for cookie in to_remove:
             httptools.cj.clear(cookie.domain, cookie.path, cookie.name)
@@ -1780,6 +1801,12 @@ def clear_all_cookies():
         pass
 
     msg = "Eliminati %d cookie/file S4Me" % removed if removed else "Nessun cookie S4Me trovato"
+
+    # 5. Cookie del browser dell'app
+    if clear_app_cookies():
+        msg += ", anche nell'app"
+    elif is_enabled() and get_cf_method() != "flaresolverr":
+        msg += ", app non raggiungibile"
     logger.info("S4Me: %s" % msg)
     return removed, msg
 
