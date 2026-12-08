@@ -6592,3 +6592,59 @@ msgstr "Uscire dall'account Trakt di S4Me?"
 msgctxt "#80056"
 msgid "Trakt account"
 msgstr "Account Trakt"
+
+msgctxt "#80057"
+msgid "Choose how S4Me saves the playback position"
+msgstr "Scegli come S4Me deve salvare il punto di visione"
+
+msgctxt "#80058"
+msgid "Without local database (Default)"
+msgstr "Senza database locale (Predefinito)"
+
+msgctxt "#80059"
+msgid "With local database"
+msgstr "Con database locale"
+
+msgctxt "#80060"
+msgid "Resume playback from Trakt"
+msgstr "Riprendi la visione da Trakt"
+
+msgctxt "#80061"
+msgid "Playback data"
+msgstr "Dati di visione"
+
+msgctxt "#80062"
+msgid "Delete local playback positions"
+msgstr "Elimina database punti di visione locale"
+
+msgctxt "#80063"
+msgid "Delete Trakt data saved on this device"
+msgstr "Elimina database dati Trakt locale"
+
+msgctxt "#80064"
+msgid "Save a copy of playback data"
+msgstr "Salva una copia dei dati di visione"
+
+msgctxt "#80065"
+msgid "Restore a copy of playback data"
+msgstr "Ripristina una copia dei dati di visione"
+
+msgctxt "#80066"
+msgid "Scan the QR code with your phone and accept."
+msgstr "Inquadra il QR con il telefono e accetta."
+
+msgctxt "#80067"
+msgid "Or open %s and enter the code:"
+msgstr "Oppure apri %s e inserisci il codice:"
+
+msgctxt "#80068"
+msgid "This window closes by itself once you are signed in."
+msgstr "La finestra si chiude da sola quando l'accesso è riuscito."
+
+msgctxt "#80069"
+msgid "The code expires in %s"
+msgstr "Il codice scade tra %s"
+
+msgctxt "#80070"
+msgid "Signed in as %s"
+msgstr "Accesso riuscito: %s"

@@ -220,7 +220,6 @@ except Exception:
     _TMDB_THREADS = 10
 if _TMDB_THREADS < 1:
     _TMDB_THREADS = 10
-_EXECUTOR = futures.ThreadPoolExecutor(max_workers=_TMDB_THREADS)
 
 
 def set_infoLabels_itemlist(itemlist, seekTmdb=False, search_language=def_lang, forced=False):
@@ -242,8 +241,10 @@ def set_infoLabels_itemlist(itemlist, seekTmdb=False, search_language=def_lang, 
         return (_i, _item, ret)
 
     # submit in ordine + raccolta in ordine: niente sort finale, compatibile anche con concurrent_py2
-    futures_list = [_EXECUTOR.submit(sub_thread, item, i) for i, item in enumerate(itemlist)]
-    return [f.result()[2] for f in futures_list]
+    # il gruppo di thread va chiuso a fine lista: lasciato aperto tiene vivo lo script e Kodi si blocca in chiusura
+    with futures.ThreadPoolExecutor(max_workers=_TMDB_THREADS) as executor:
+        futures_list = [executor.submit(sub_thread, item, i) for i, item in enumerate(itemlist)]
+        return [f.result()[2] for f in futures_list]
 
 
 def set_infoLabels_item(item, seekTmdb=True, search_language=def_lang):

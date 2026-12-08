@@ -1219,3 +1219,56 @@ def trakt_logout(item):
     if platformtools.dialog_yesno(config.get_localized_string(20000), config.get_localized_string(80055)):
         if trakt_tools.logout_trakt():
             platformtools.dialog_notification(config.get_localized_string(20000), config.get_localized_string(80053))
+
+
+# ---------- Dati di visione ----------
+
+def watch_clear_local(item):
+    from core import trakt_tools
+    n = trakt_tools.count_local_points()
+    if not n:
+        platformtools.dialog_ok(config.get_localized_string(20000), 'Nessun punto di visione salvato su questo dispositivo.')
+        return
+    if platformtools.dialog_yesno(config.get_localized_string(20000),
+                                  'Eliminare il database punti di visione locale (%d punti salvati da S4Me su questo dispositivo)?\n'
+                                  'Le icone da finire del database locale spariranno. I dati di Trakt non cambiano.' % n):
+        trakt_tools.clear_local_points()
+        platformtools.dialog_notification(config.get_localized_string(20000), 'Database punti di visione locale eliminato')
+
+
+def watch_clear_trakt(item):
+    from core import trakt_tools
+    if platformtools.dialog_yesno(config.get_localized_string(20000),
+                                  'Eliminare il database dati Trakt locale (visti e pause salvati su questo dispositivo)?\n'
+                                  "L'account Trakt non cambia: i dati si riscaricano alla prossima sincronizzazione."):
+        trakt_tools.clear_trakt_cache()
+        platformtools.dialog_notification(config.get_localized_string(20000), 'Database dati Trakt locale eliminato')
+
+
+def watch_export(item):
+    from core import trakt_tools
+    folder = platformtools.dialog_browse(3, 'Cartella in cui salvare la copia')
+    if not folder:
+        return
+    path = trakt_tools.export_watch_data(folder)
+    if path:
+        platformtools.dialog_ok(config.get_localized_string(20000), 'Copia salvata:\n%s' % path)
+    else:
+        platformtools.dialog_ok(config.get_localized_string(20000), 'Copia non salvata: la cartella non accetta file.')
+
+
+def watch_import(item):
+    from core import trakt_tools
+    path = platformtools.dialog_browse(1, 'Scegli la copia da ripristinare', mask='.json')
+    if not path:
+        return
+    if not platformtools.dialog_yesno(config.get_localized_string(20000),
+                                      'Ripristinare questa copia?\n'
+                                      'Il database punti di visione locale e il database dati Trakt locale verranno sostituiti.'):
+        return
+    n = trakt_tools.import_watch_data(path)
+    if n is None:
+        platformtools.dialog_ok(config.get_localized_string(20000), 'Il file scelto non è una copia dei dati di visione di S4Me.')
+    else:
+        platformtools.dialog_ok(config.get_localized_string(20000), 'Copia ripristinata: %d titoli con punti di visione.' % n)
+

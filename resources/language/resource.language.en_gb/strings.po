@@ -6591,3 +6591,59 @@ msgstr "Sign out of the S4Me Trakt account?"
 msgctxt "#80056"
 msgid "Trakt account"
 msgstr "Trakt account"
+
+msgctxt "#80057"
+msgid "Choose how S4Me saves the playback position"
+msgstr ""
+
+msgctxt "#80058"
+msgid "Without local database (Default)"
+msgstr ""
+
+msgctxt "#80059"
+msgid "With local database"
+msgstr ""
+
+msgctxt "#80060"
+msgid "Resume playback from Trakt"
+msgstr ""
+
+msgctxt "#80061"
+msgid "Playback data"
+msgstr ""
+
+msgctxt "#80062"
+msgid "Delete local playback positions"
+msgstr ""
+
+msgctxt "#80063"
+msgid "Delete Trakt data saved on this device"
+msgstr ""
+
+msgctxt "#80064"
+msgid "Save a copy of playback data"
+msgstr ""
+
+msgctxt "#80065"
+msgid "Restore a copy of playback data"
+msgstr ""
+
+msgctxt "#80066"
+msgid "Scan the QR code with your phone and accept."
+msgstr ""
+
+msgctxt "#80067"
+msgid "Or open %s and enter the code:"
+msgstr ""
+
+msgctxt "#80068"
+msgid "This window closes by itself once you are signed in."
+msgstr ""
+
+msgctxt "#80069"
+msgid "The code expires in %s"
+msgstr ""
+
+msgctxt "#80070"
+msgid "Signed in as %s"
+msgstr ""
