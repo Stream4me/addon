@@ -6,6 +6,7 @@
 # version 2.0
 # ------------------------------------------------------------
 
+import time
 import sys
 if sys.version_info[0] >= 3:
     PY3 = True
@@ -348,7 +349,7 @@ def render_items(itemlist, parent_item):
         if item.category == "":
             item.category = parent_item.category
         # If there is no action or it is findvideos / play, folder = False because no listing will be returned
-        if item.action in ['play', 'findvideos', '']:
+        if item.action in ['play', 'findvideos', 'avvia', '']:
             item.folder = False
         if item.fanart == "":
             item.fanart = parent_item.fanart
@@ -365,7 +366,12 @@ def render_items(itemlist, parent_item):
         if item.infoLabels.get('clearart'): art['clearart'] = item.infoLabels['clearart']
         if item.infoLabels.get('banner'): art['banner'] = item.infoLabels['banner']
         if item.infoLabels.get('disc'): art['disc'] = item.infoLabels['disc']
-        listitem.setProperty('ResumeTime', str(get_played_time(item)))
+        # film ed episodi: icona da finire in tutti i modi. Serie e stagioni: stato solo con il database locale
+        # o con la ripresa da Trakt
+        if not item.folder:
+            set_resume_point(listitem, item)
+        elif resume_status_icons():
+            set_show_progress(listitem, item)
 
         listitem.setArt(art)
 
@@ -788,9 +794,11 @@ def set_context_commands(item, item_url, parent_item, **kwargs):
             context_commands.append( (config.get_localized_string(70561), "Container.Update (%s?%s&%s)" % (sys.argv[0], item_url, 'channel=search&action=from_context&search_type=list&page=1&list_type=%s/%s/similar' % (mediatype, item.infoLabels['tmdb_id']))))
 
         if not item.local and item.channel not in ["downloads", "filmontv", "search"] and item.server != 'torrent' and parent_item.action != 'mainlist' and config.get_setting('downloadenabled') and not item.disable_videolibrary:
+            # 'avvia' (canale TMDb) chiede cosa fare: per scaricare servono direttamente i server
+            download_action = '&from_action=findvideos&per_download=true' if item.action == 'avvia' else '&from_action=' + item.action
             # Download movie
             if item.contentType == "movie":
-                context_commands.append((config.get_localized_string(60354), "RunPlugin(%s?%s&%s)" % (sys.argv[0], item_url, 'channel=downloads&action=save_download&from_channel=' + item.channel + '&from_action=' + item.action)))
+                context_commands.append((config.get_localized_string(60354), "RunPlugin(%s?%s&%s)" % (sys.argv[0], item_url, 'channel=downloads&action=save_download&from_channel=' + item.channel + download_action)))
 
             elif item.contentSerieName:
                 # Download series
@@ -800,11 +808,17 @@ def set_context_commands(item, item_url, parent_item, **kwargs):
                     context_commands.append((config.get_localized_string(60355), "RunPlugin(%s?%s&%s)" % (sys.argv[0], item_url, 'channel=downloads&action=save_download&from_channel=' + item.channel + '&from_action=' + item.action)))
                     context_commands.append((config.get_localized_string(60357), "RunPlugin(%s?%s&%s)" % (sys.argv[0], item_url, 'channel=downloads&action=save_download&download=season&from_channel=' + item.channel + '&from_action=' + item.action)))
                 # Download episode
-                elif item.contentType == "episode" and item.action in ['findvideos']:
-                    context_commands.append((config.get_localized_string(60356), "RunPlugin(%s?%s&%s)" % (sys.argv[0], item_url, 'channel=downloads&action=save_download&from_channel=' + item.channel + '&from_action=' + item.action)))
+                elif item.contentType == "episode" and item.action in ['findvideos', 'avvia']:
+                    context_commands.append((config.get_localized_string(60356), "RunPlugin(%s?%s&%s)" % (sys.argv[0], item_url, 'channel=downloads&action=save_download&from_channel=' + item.channel + download_action)))
                 # Download season
                 elif item.contentType == "season":
                     context_commands.append((config.get_localized_string(60357), "RunPlugin(%s?%s&%s)" % (sys.argv[0], item_url, 'channel=downloads&action=save_download&download=season&from_channel=' + item.channel + '&from_action=' + item.action)))
+        # Segnare visto o non visto su Trakt (i comandi di Kodi non lo fanno e la spunta non cambierebbe)
+        if config.get_setting('trakt_sync') and item.channel not in ['videolibrary', 'downloads'] \
+                and item.infoLabels['tmdb_id'] and not item.nextPage \
+                and ((item.contentType in ['movie', 'episode'] and item.action in ['findvideos', 'avvia'])
+                     or (item.contentType in ['tvshow', 'season'] and item.action in ['seasons', 'get_seasons', 'episodios'])):
+            context_commands.append(('Opzioni Trakt S4Me', "RunPlugin(%s?%s&%s)" % (sys.argv[0], item_url, 'channel=trakt_tools&action=opzioni_trakt')))
         if item.contentType in ['movie', 'episode'] and config.get_setting('autoplay'):
             context_commands.append((config.get_localized_string(70192), "RunPlugin(%s?%s&%s)" % (sys.argv[0], item_url, 'disableAutoplay=true')))
         if item.nextPage:
@@ -1821,7 +1835,102 @@ def get_played_time(item):
         logger.error(traceback.format_exc())
         del db['viewed'][ID]
     # db.close()
-    return played_time
+
+    def local_time():
+        try:
+            times = db['viewed_time'].get(ID)
+            return float((times.get('{}x{}'.format(s, e), 0) if type(times) == dict else times) or 0)
+        except:
+            return 0
+
+    from core import trakt_tools
+    trakt_time = trakt_tools.get_resume(item, local_time, float(played_time or 0))
+    return played_time if trakt_time is None else trakt_time
+
+
+_durations = {}
+
+
+def get_duration(item):
+    """
+    Durata in secondi del film o dell'episodio, 0 se non si conosce. Molti canali non la danno: si chiede a TMDB
+    (con la sua cache), quindi va chiamata solo per i titoli che hanno un punto di ripresa.
+    """
+    info = item.infoLabels or {}
+    try:
+        duration = float(info.get('duration') or 0)
+    except (TypeError, ValueError):
+        duration = 0
+    ID = info.get('tmdb_id')
+    if duration > 0 or not ID:
+        return duration
+
+    movie = info.get('mediatype') == 'movie'
+    key = (ID, None if movie else info.get('season'), None if movie else info.get('episode'))
+    if key not in _durations:
+        minutes = 0
+        try:
+            from core import tmdb
+            if movie:
+                minutes = tmdb.Tmdb(id_Tmdb=ID, search_type='movie').result.get('runtime')
+            elif info.get('episode'):
+                season = tmdb.Tmdb(id_Tmdb=ID, search_type='tv').get_season(info.get('season')) or {}
+                for e in season.get('episodes') or []:
+                    if int(e.get('episode_number') or 0) == int(info['episode']):
+                        minutes = e.get('runtime')
+                        break
+            _durations[key] = float(minutes or 0) * 60
+        except Exception:
+            import traceback
+            logger.error(traceback.format_exc())
+            _durations[key] = 0
+    return _durations[key]
+
+
+def resume_status_icons():
+    from core import trakt_tools
+    return trakt_tools.status_icons()
+
+
+def set_show_progress(listitem, item):
+    """
+    Serie e stagioni in corso: con questi dati Kodi mostra l'icona da finire, come nella videoteca.
+    """
+    info = item.infoLabels or {}
+    if item.channel == 'videolibrary' or item.action in ['add_serie_to_library', 'aggiungi_serie']:
+        return
+
+    def local_points():
+        from core import db
+        try:
+            points = db['viewed'].get(info.get('tmdb_id'), {})
+            return [p for p in points if float(points[p] or 0) > 30] if type(points) == dict else []
+        except Exception:
+            return []
+
+    from core import trakt_tools
+    progress = trakt_tools.show_progress(info, local_points)
+    if progress:
+        for name, value in zip(('watchedepisodes', 'inprogressepisodes', 'totalepisodes'), progress):
+            listitem.setProperty(name, str(value))
+
+
+def set_resume_point(listitem, item):
+    """
+    Passa a Kodi il punto di ripresa. Serve anche la durata: senza, Kodi non considera il video iniziato
+    e non mostra l'icona da finire. La durata e' quella dei dati del titolo, puo' differire dal video reale.
+    """
+    try:
+        played_time = float(get_played_time(item) or 0)
+    except (TypeError, ValueError):
+        return
+    if played_time <= 30:                                    # stessa soglia di resume_playback
+        return
+    duration = get_duration(item)
+    if duration <= 0:                                        # durata sconosciuta: ne basta una indicativa per l'icona
+        duration = 4800 if item.infoLabels.get('mediatype') == 'movie' else 1200
+    listitem.setProperty('ResumeTime', str(played_time))
+    listitem.setProperty('TotalTime', str(max(duration, played_time + 60)))
 
 
 def set_played_time(item):
@@ -1844,8 +1953,12 @@ def set_played_time(item):
             newDict = db['viewed'].get(ID, {})
             newDict['{}x{}'.format(s, e)] = played_time
             db['viewed'][ID] = newDict
+            times = db['viewed_time'].get(ID, {})
+            times['{}x{}'.format(s, e)] = time.time()
+            db['viewed_time'][ID] = times
         else:
             db['viewed'][ID] = played_time
+            db['viewed_time'][ID] = time.time()
     except:
         import traceback
         logger.error(traceback.format_exc())

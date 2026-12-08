@@ -480,6 +480,9 @@ def actions(item):
         from core import trakt_tools
         itemlist = trakt_tools.load_listing()
         cached = itemlist is not None
+        if cached and hasattr(channel, 'ridisegno'):
+            # la funzione del canale non viene eseguita: si ripete quello che imposta sulla lista di Kodi
+            channel.ridisegno(item)
     if not cached:
         itemlist = getattr(channel, item.action)(item)
     if type(itemlist) == list:
@@ -487,8 +490,7 @@ def actions(item):
             from core import trakt_tools
             if not cached:
                 trakt_tools.reset_if_client_changed()
-                token_auth = config.get_setting('token_trakt', 'trakt')
-                if not token_auth:
+                if trakt_tools.needs_login():
                     trakt_tools.auth_trakt()
                 else:
                     if not config.get_setting('trakt_username'):

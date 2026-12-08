@@ -34,6 +34,9 @@ def mark_auto_as_watched(item):
         sync = False
         next_episode = None
         mark_time = 0
+        mark_hits = 0
+        mark_from = 0
+        last_read = None
 
         percentage = float(config.get_setting("watched_setting")) / 100
         time_from_end = config.get_setting('next_ep_seconds')
@@ -59,7 +62,17 @@ def mark_auto_as_watched(item):
             difference = total_time - actual_time
 
             # Mark as Watched
-            if mark_time and total_time > actual_time > mark_time and not marked:
+            # all'avvio e nei salti Kodi da per un attimo tempi assurdi: servono tre letture di fila, coerenti tra loro e
+            # per almeno un secondo (come in trakt_tools)
+            now = time.time()
+            steady = last_read and abs(total_time - last_read[2]) <= 2 and -1 <= actual_time - last_read[1] <= now - last_read[0] + 3
+            last_read = (now, actual_time, total_time)
+            if steady and mark_time and total_time > actual_time > mark_time:
+                mark_hits += 1
+                mark_from = mark_from or now
+            else:
+                mark_hits = mark_from = 0
+            if mark_hits > 2 and now - mark_from >= 1 and not marked:
                 logger.info("Marked as Watched")
                 item.playcount = 1
                 marked = True
@@ -82,7 +95,7 @@ def mark_auto_as_watched(item):
                 nextdialog.close()
                 break
 
-            xbmc.sleep(1000)
+            xbmc.sleep(400)
 
 
         # Silent sync with Trakt
@@ -92,7 +105,9 @@ def mark_auto_as_watched(item):
             xbmc.sleep(300)
 
         if (marked and total_time < 20) or not marked:
-            platformtools.set_played_time(item.clone(played_time=actual_time))
+            # un video non partito, o fermato nei primi secondi, non deve cancellare il punto gia salvato
+            if actual_time > 5:
+                platformtools.set_played_time(item.clone(played_time=actual_time))
             item.disableAutoplay=True
             platformtools.serverWindow(item, itemlist)
 
