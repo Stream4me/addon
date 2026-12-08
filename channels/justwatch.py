@@ -35,12 +35,18 @@ query Lista($country: Country!, $language: Language!, $first: Int!, $after: Stri
         content(country: $country, language: $language) {
           title originalReleaseYear posterUrl shortDescription
         }
+        offers(country: $country, platform: WEB, filter: {packages: ["jwt"], monetizationTypes: [FREE]}) {
+          presentationType
+        }
       }
       ... on Show {
         __typename
         id
         content(country: $country, language: $language) {
           title originalReleaseYear posterUrl shortDescription
+        }
+        offers(country: $country, platform: WEB, filter: {packages: ["jwt"], monetizationTypes: [FREE]}) {
+          presentationType
         }
       }
     } }
@@ -59,6 +65,7 @@ query Episodi($country: Country!, $language: Language!) {
         }
         offers(country: $country, platform: WEB, filter: {packages: ["jwt"], monetizationTypes: [FREE], bestOnly: true}) {
           id
+          presentationType
         }
       }
     }
@@ -170,6 +177,15 @@ def verificaTmdb(itemlist):
         it.fanart = ''
 
 
+def quality(offers):
+    # tag quality: la qualita' migliore tra le offerte gratuite di JustWatch (SD, HD, 4K)
+    types = [o.get('presentationType') for o in offers or []]
+    for name, value in (('_4K', '4K'), ('HD', 'HD'), ('SD', 'SD')):
+        if name in types:
+            return value
+    return ''
+
+
 def peliculas(item):
     logger.debug()
     itemlist = []
@@ -204,11 +220,13 @@ def peliculas(item):
         if not node.get('id') or not c.get('title'):
             continue
         year = c.get('originalReleaseYear')
+        qual = quality(node.get('offers'))
         if node.get('__typename') == 'Show':
             itemlist.append(Item(channel=item.channel,
                                  action='episodios',
                                  contentType='tvshow',
-                                 title=c['title'],
+                                 title=c['title'] + (support.typo(qual, '_ [] color std') if qual else ''),
+                                 quality=qual,
                                  fulltitle=c['title'],
                                  show=c['title'],
                                  contentSerieName=c['title'],
@@ -225,7 +243,8 @@ def peliculas(item):
             itemlist.append(Item(channel=item.channel,
                                  action='findvideos',
                                  contentType='movie',
-                                 title=c['title'],
+                                 title=c['title'] + (support.typo(qual, '_ [] color std') if qual else ''),
+                                 quality=qual,
                                  fulltitle=c['title'],
                                  show=c['title'],
                                  contentTitle=c['title'],
@@ -277,10 +296,12 @@ def episodios(item):
             continue
         name = c.get('title') or ''
         label = '{}x{:02d}'.format(season, number)
+        qual = quality(ep.get('offers'))
         itemlist.append(Item(channel=item.channel,
                              action='findvideos',
                              contentType='episode',
-                             title=support.typo(label + (' - ' + name if name else ''), 'bold'),
+                             title=support.typo(label + (' - ' + name if name else ''), 'bold') + (support.typo(qual, '_ [] color std') if qual else ''),
+                             quality=qual,
                              fulltitle=show_title,
                              show=show_title,
                              contentSerieName=show_title,
