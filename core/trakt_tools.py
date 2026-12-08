@@ -3,9 +3,10 @@
 # -*- Created for Alfa-addon -*-
 # -*- By the Alfa Develop Group -*
 
-import os
+import os, uuid
 import sys
 import json
+import calendar
 import time
 import traceback
 from threading import Thread, Lock
@@ -29,7 +30,10 @@ client_secret = ""
 AUTH_URL = "https://auth.trakt.tv"
 API_URL = "https://api.trakt.tv"
 REDIRECT_URI = "urn:ietf:wg:oauth:2.0:oob"
-SYNC_FILE = "trakt_data.json"
+# I token e la cache dei visti stanno in due file: la cache si riscrive spesso, anche da servizio e plugin insieme,
+# e nello stesso file poteva cancellare o ripristinare i token
+TOKEN_FILE = "trakt_data.json"
+SYNC_FILE = "trakt_sync.json"
 
 TIMEOUT_AUTH = 15
 TIMEOUT_API = 30
@@ -37,6 +41,7 @@ LIMIT_MOVIES = 250
 LIMIT_SHOWS = 100
 MAX_PAGES = 200
 CHECK_INTERVAL = 900
+PLAYBACK_INTERVAL = 60       # con Riprendi da Trakt le pause fatte altrove devono arrivare presto
 RETRY_DELAY = 120
 REFRESH_MARGIN = 3600
 REFRESH_COOLDOWN = 300
@@ -46,10 +51,20 @@ LISTING_FILE = 'trakt_listing.json'
 LISTING_TTL = 43200
 REFRESH_PROP = 's4me.trakt_refresh'
 LAUNCH_PROP = 's4me.trakt_launch'
+RENEW_PROP = 's4me.trakt_renew'
+RENEW_WAIT = 20
 REFRESH_ARM = 1800
 REFRESH_FLAG_TTL = 10
+PLAYER_STEP = 0.4              # secondi tra due letture del player
+WATCHED_READS, WATCHED_SPAN = 3, 1.0     # letture coerenti di fila, e per quanti secondi, prima di segnare visto
+PLAYBACK_TTL = 30
+PAUSE_TTL = 120               # attesa della conferma di Trakt per una pausa appena fatta
+RESUME_TOLERANCE = 180
+SHORT_MOVIE, SHORT_EPISODE = 4800, 1200
+REFRESH_CALM = 3
 OVERLAY_WATCHED = 5
 
+_file_lock = Lock()
 _refresh_lock = Lock()
 _sync_lock = Lock()
 _last_refresh_fail = 0
@@ -129,26 +144,113 @@ def _request(url, post=None, headers=None, timeout=TIMEOUT_API):
     return code, data, (getattr(resp, 'headers', {}) or {})
 
 
+def _data_path(name):
+    return os.path.join(config.get_data_path(), 'settings_channels', name)
+
+
+def _read_json(path):
+    # Contenuto del file: dict, None se il file non c'e', False se non si legge. Una lettura rovinata si ripete,
+    # perche' un altro processo puo' essere a meta' di una scrittura
+    for _ in range(6):
+        try:
+            if not os.path.exists(path):
+                return None
+            with open(path, 'rb') as f:
+                data = json.loads(f.read().decode('utf-8'))
+            if isinstance(data, dict):
+                return data
+        except Exception:
+            pass
+        time.sleep(0.1)
+    logger.error('Trakt: file non leggibile: %s' % path)
+    return False
+
+
+def _write_json(path, data):
+    # Scrittura atomica: chi legge trova il file vecchio o quello nuovo, mai uno a meta'
+    folder = os.path.dirname(path)
+    if not os.path.isdir(folder):
+        os.makedirs(folder)
+    # nome casuale: servizio e plugin girano nello stesso processo e l'ora puo' essere identica
+    tmp = '%s.%s.tmp' % (path, uuid.uuid4().hex)
+    try:
+        with open(tmp, 'wb') as f:
+            f.write(json.dumps(data).encode('utf-8'))
+            f.flush()
+            os.fsync(f.fileno())
+        for attempt in range(20):
+            try:
+                if hasattr(os, 'replace'):
+                    os.replace(tmp, path)
+                else:                                        # python 2
+                    if os.path.exists(path) and os.name == 'nt':
+                        os.remove(path)
+                    os.rename(tmp, path)
+                return True
+            except OSError:                                  # su Windows il file puo' essere aperto da chi legge
+                if attempt == 19:
+                    raise
+                time.sleep(0.05)
+    except Exception:
+        logger.error(traceback.format_exc())
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+    return False
+
+
+def _settings():
+    # Impostazioni Trakt salvate (token compresi), lette tutte insieme. None se il file c'e' ma non si legge
+    data = _read_json(_data_path(TOKEN_FILE))
+    if data is False:
+        return None
+    settings = (data or {}).get('settings')
+    return settings if isinstance(settings, dict) else {}
+
+
+def _get(name):
+    return (_settings() or {}).get(name) or ''
+
+
+def _set(force=False, **values):
+    # Salva piu' valori in una sola scrittura. Se il file non si legge non lo si sovrascrive, tranne con force (accesso)
+    with _file_lock:
+        data = _read_json(_data_path(TOKEN_FILE))
+        if data is False and not force:
+            return False
+        data = data or {}
+        settings = data.get('settings')
+        settings = settings if isinstance(settings, dict) else {}
+        if not force and all(settings.get(k) == values[k] for k in values):
+            return True
+        settings.update(values)
+        data['settings'] = settings
+        return _write_json(_data_path(TOKEN_FILE), data)
+
+
 def _get_token():
-    return config.get_setting("token_trakt", "trakt") or ''
+    return _get("token_trakt")
+
+
+def needs_login():
+    # Vero solo se le impostazioni si leggono e il token manca davvero
+    settings = _settings()
+    return settings is not None and not settings.get('token_trakt')
 
 
 def _save_tokens(data):
     created = _to_int(data.get('created_at')) or int(time.time())
     expires_in = _to_int(data.get('expires_in')) or 7 * 86400
-    config.set_setting("token_trakt", data["access_token"], "trakt")
+    values = {"token_trakt": data["access_token"], "token_expires_trakt": str(created + expires_in),
+              "client_id_trakt": client_id, "auth_fail_trakt": "", "logged_out_trakt": ""}
     if data.get('refresh_token'):
-        config.set_setting("refresh_token_trakt", data["refresh_token"], "trakt")
-    config.set_setting("token_expires_trakt", str(created + expires_in), "trakt")
-    config.set_setting("client_id_trakt", client_id, "trakt")
-    config.set_setting("auth_fail_trakt", "", "trakt")
-    config.set_setting("logged_out_trakt", "", "trakt")
+        values["refresh_token_trakt"] = data["refresh_token"]
+    _set(force=True, **values)
 
 
-def _clear_tokens():
-    config.set_setting("token_trakt", "", "trakt")
-    config.set_setting("refresh_token_trakt", "", "trakt")
-    config.set_setting("token_expires_trakt", "", "trakt")
+def _clear_tokens(**others):
+    _set(force=True, token_trakt="", refresh_token_trakt="", token_expires_trakt="", **others)
     _store_username("")
 
 
@@ -166,12 +268,13 @@ def update_username(force=False):
     # Legge da Trakt il nome dell'account e lo salva. Senza token svuota la riga.
     # Dopo un errore si attende prima di riprovare, per non chiamare Trakt a ogni lista
     try:
-        if not config.get_setting('token_trakt', 'trakt'):
-            _store_username("")
+        if not _get_token():
+            if needs_login():
+                _store_username("")
             return
         if config.get_setting("trakt_username") and not force:
             return
-        last = _to_int(config.get_setting("username_fail_trakt", "trakt"))
+        last = _to_int(_get("username_fail_trakt"))
         if not force and last and 0 <= time.time() - last < AUTH_COOLDOWN:
             return
         res = _api_get('/users/settings')
@@ -180,9 +283,9 @@ def update_username(force=False):
             name = user.get('username') or user.get('name') or ''
             if name:
                 _store_username(name)
-                config.set_setting("username_fail_trakt", "", "trakt")
+                _set(username_fail_trakt="")
                 return
-        config.set_setting("username_fail_trakt", str(int(time.time())), "trakt")
+        _set(username_fail_trakt=str(int(time.time())))
         logger.error('Trakt: nome utente non disponibile')
     except Exception:
         logger.error(traceback.format_exc())
@@ -196,8 +299,9 @@ def update_username_async(force=False):
 
 def reset_if_client_changed():
     try:
-        if config.get_setting('token_trakt', 'trakt') and \
-                config.get_setting('client_id_trakt', 'trakt') != client_id:
+        # token e client_id dalla stessa lettura: con due letture la seconda poteva risultare vuota e azzerare il token
+        settings = _settings()
+        if settings and settings.get('token_trakt') and settings.get('client_id_trakt') != client_id:
             logger.info('trakt: token di un\'altra app, azzerato')
             _clear_tokens()
     except Exception:
@@ -205,17 +309,15 @@ def reset_if_client_changed():
 
 
 def is_logged_in():
-    return bool(config.get_setting('token_trakt', 'trakt'))
+    return bool(_get_token())
 
 
 def logout_trakt():
     # Esce dall'account Trakt di S4Me: azzera i token, la pausa dopo un errore e i dati dei visti.
     # Il flag impedisce che l'autorizzazione riparta da sola alla lista successiva
     try:
-        _clear_tokens()
-        config.set_setting("client_id_trakt", "", "trakt")
-        config.set_setting("auth_fail_trakt", "", "trakt")
-        config.set_setting("logged_out_trakt", "1", "trakt")
+        _close_settings_dialog()
+        _clear_tokens(client_id_trakt="", auth_fail_trakt="", logged_out_trakt="1")
         _save_node({})
         logger.info('Trakt: uscito dall\'account')
         return True
@@ -224,58 +326,113 @@ def logout_trakt():
         return False
 
 
+def _settings_open():
+    return xbmc.getCondVisibility('Window.IsVisible(addonsettings)')
+
+
+def _close_settings_dialog():
+    # Con le impostazioni aperte Kodi ignora le scritture delle impostazioni: il nome dell'account non si salverebbe.
+    # Si chiudono prima di salvarlo. Restituisce True se erano aperte
+    if not _settings_open():
+        return False
+    xbmc.executebuiltin('Dialog.Close(addonsettings,true)')
+    monitor = xbmc.Monitor()
+    for _ in range(40):
+        if not _settings_open() or monitor.waitForAbort(0.25):
+            break
+    return True
+
+
 def login_trakt():
     # Accesso dal menu: toglie il flag di uscita e la pausa dopo un errore, poi avvia subito l'autorizzazione
-    config.set_setting("logged_out_trakt", "", "trakt")
-    config.set_setting("auth_fail_trakt", "", "trakt")
+    _set(logged_out_trakt="", auth_fail_trakt="")
     auth_trakt(manual=True)
     if is_logged_in():
+        # le impostazioni si chiudono senza riaprirle: riaperte da qui, su Android restava sotto la finestra vecchia
+        _close_settings_dialog()
         update_username(force=True)
+        from platformcode import platformtools
+        # dopo un aggiornamento senza riavvio Kodi non ha ancora il testo nuovo: avviso senza nome
+        message = config.get_localized_string(80070)
+        if '%s' in message:
+            message = message % (config.get_setting("trakt_username") or 'Trakt')
+        else:
+            message = config.get_localized_string(60256)
+        platformtools.dialog_notification(config.get_localized_string(60255), message)
 
 
 def refresh_access_token(used_token=None):
     global _last_refresh_fail
     with _refresh_lock:
-        current = _get_token()
+        settings = _settings()
+        if not settings:
+            return False
+        current = settings.get('token_trakt') or ''
         if used_token and current and current != used_token:
             return True
 
         if time.time() - _last_refresh_fail < REFRESH_COOLDOWN:
             return False
 
-        refresh = config.get_setting("refresh_token_trakt", "trakt")
+        refresh = settings.get("refresh_token_trakt")
         if not refresh:
             return False
 
-        body = {'refresh_token': refresh, 'client_id': client_id,
-                'redirect_uri': REDIRECT_URI, 'grant_type': 'refresh_token'}
-        if client_secret:
-            body['client_secret'] = client_secret
+        # Servizio e plugin sono processi diversi e il refresh token vale una volta sola: se un altro processo sta
+        # rinnovando si aspetta il suo risultato
+        if 0 <= time.time() - _get_float_prop(RENEW_PROP) < RENEW_WAIT:
+            for _ in range(RENEW_WAIT):
+                time.sleep(1)
+                now = _get_token()
+                if now and now != current:
+                    return True
+                if not _get_float_prop(RENEW_PROP):
+                    break
 
-        code, data, _ = _request(AUTH_URL + "/oauth/token", post=jsontools.dump(body),
-                                 timeout=TIMEOUT_AUTH)
+        _set_prop(RENEW_PROP, time.time())
+        try:
+            body = {'refresh_token': refresh, 'client_id': client_id,
+                    'redirect_uri': REDIRECT_URI, 'grant_type': 'refresh_token'}
+            if client_secret:
+                body['client_secret'] = client_secret
 
-        if code == 200 and isinstance(data, dict) and data.get('access_token'):
-            _save_tokens(data)
-            _last_refresh_fail = 0
-            logger.info('Trakt: token rinnovato')
-            return True
+            code, data, _ = _request(AUTH_URL + "/oauth/token", post=jsontools.dump(body),
+                                     timeout=TIMEOUT_AUTH)
 
-        _last_refresh_fail = time.time()
-        error = data.get('error') if isinstance(data, dict) else ''
-        desc = data.get('error_description') if isinstance(data, dict) else ''
-        logger.error('Trakt: rinnovo del token fallito (HTTP %s, error=%s, %s)' % (code, error, desc))
-        if code == 400 and error == 'invalid_grant':
-            _clear_tokens()
-            _notify('Sessione Trakt scaduta: riautorizza l\'account dalle impostazioni')
-        return False
+            if code == 200 and isinstance(data, dict) and data.get('access_token'):
+                _save_tokens(data)
+                _last_refresh_fail = 0
+                logger.info('Trakt: token rinnovato')
+                return True
+
+            _last_refresh_fail = time.time()
+            error = data.get('error') if isinstance(data, dict) else ''
+            desc = data.get('error_description') if isinstance(data, dict) else ''
+            logger.error('Trakt: rinnovo del token fallito (HTTP %s, error=%s, %s)' % (code, error, desc))
+            if code == 400 and error == 'invalid_grant':
+                # il refresh token puo' essere stato appena usato da un altro processo: in quel caso i token nuovi sono
+                # gia' salvati e non vanno cancellati
+                time.sleep(2)
+                settings = _settings()
+                if settings is None:
+                    return False
+                if settings.get('refresh_token_trakt') and settings['refresh_token_trakt'] != refresh:
+                    logger.info('Trakt: token gia rinnovato da un altro processo')
+                    _last_refresh_fail = 0
+                    return True
+                _clear_tokens()
+                _notify('Sessione Trakt scaduta: riautorizza l\'account dalle impostazioni')
+            return False
+        finally:
+            _set_prop(RENEW_PROP, 0)
 
 
 def get_valid_token():
-    token = _get_token()
+    settings = _settings() or {}
+    token = settings.get('token_trakt') or ''
     if not token:
         return ''
-    expires_at = _to_int(config.get_setting("token_expires_trakt", "trakt"))
+    expires_at = _to_int(settings.get("token_expires_trakt"))
     if expires_at and time.time() > expires_at - REFRESH_MARGIN:
         refresh_access_token(token)
         token = _get_token()
@@ -297,23 +454,23 @@ def _api_get(path, params=None, retry=True):
 
 
 def _auth_in_cooldown():
-    last = _to_int(config.get_setting("auth_fail_trakt", "trakt"))
+    last = _to_int(_get("auth_fail_trakt"))
     return bool(last) and 0 <= time.time() - last < AUTH_COOLDOWN
 
 
 def _auth_failed():
-    config.set_setting("auth_fail_trakt", str(int(time.time())), "trakt")
+    _set(auth_fail_trakt=str(int(time.time())))
 
 
 def auth_trakt(manual=False):
     # Il launcher chiama questa funzione a ogni lista finche manca il token:
     # dopo un errore si attende prima di riprovare, per non martellare Trakt.
     # Dopo l'uscita voluta dall'account (logout_trakt) non riparte da sola: solo con l'accesso dal menu (manual)
-    if not manual and config.get_setting("logged_out_trakt", "trakt"):
+    if not manual and _get("logged_out_trakt"):
         return
     if _auth_in_cooldown():
         return
-    item = Item()
+    item = Item(manual=manual)
     folder = (config.get_platform() == "plex")
     item.folder = folder
     try:
@@ -358,11 +515,97 @@ def _poll_device_token(device_code):
     return status, data
 
 
+QR_ACTIVATE_URL = "https://trakt.tv/activate/%s"   # pagina di attivazione con il codice gia inserito
+
+
+def _qr_file(user_code):
+    # Immagine del QR nella cartella temporanea di Kodi. Il nome contiene il codice:
+    # Kodi tiene in cache le immagini per nome e con un nome fisso mostrerebbe il QR di un accesso precedente
+    try:
+        import pyqrcode
+        path = config.get_temp_file('s4me_trakt_qr_%s.png' % user_code)
+        pyqrcode.create(QR_ACTIVATE_URL % user_code).png(path, scale=8, quiet_zone=2)
+        return path
+    except Exception:
+        logger.error(traceback.format_exc())
+        return ''
+
+
+PROGRESS_WIDTH = 620   # larghezza interna della barra in TraktLogin.xml
+
+
+def _qr_dialog(item):
+    # Finestra con QR e codice, con la grafica della finestra di avanzamento di Kodi. None se non si puo mostrare:
+    # si usa allora la finestra di avanzamento con solo il testo
+    from platformcode import platformtools
+    if platformtools.get_window() in ('WINDOW_HOME', 'WINDOW_SETTINGS_MENU', 'WINDOW_SETTINGS_INTERFACE',
+                                      'WINDOW_SKIN_SETTINGS', 'SKIN'):
+        return None                                          # widget: come prima, nessuna finestra
+    image = _qr_file(item.user_code)
+    if not image:
+        return None
+    try:
+        import xbmcgui
+
+        class TraktLogin(xbmcgui.WindowXMLDialog):
+            def __init__(self, *args, **kwargs):
+                self.canceled = False
+                self.image = image
+                self.total = float(_to_int(getattr(item, 'expires_in', 600), 600) or 600)
+                self.text = (config.get_localized_string(80066) + '\n\n' +
+                             config.get_localized_string(80067) % item.verify_url + '\n' +
+                             '[B][COLOR FF2FB5DB]%s[/COLOR][/B]' % item.user_code + '\n' +
+                             config.get_localized_string(80068))
+
+            def onInit(self):
+                self.getControl(501).setImage(self.image, False)
+                self.getControl(502).setText(self.text)
+                self.setFocusId(504)
+
+            def onClick(self, control_id):
+                if control_id == 504:
+                    self.canceled = True
+
+            def onAction(self, action):
+                if action.getId() in (xbmcgui.ACTION_PREVIOUS_MENU, xbmcgui.ACTION_NAV_BACK):
+                    self.canceled = True
+
+            def iscanceled(self):
+                return self.canceled
+
+            def set_remaining(self, seconds):
+                try:
+                    seconds = max(int(seconds), 0)
+                    self.getControl(503).setLabel(config.get_localized_string(80069) % ('%d:%02d' % divmod(seconds, 60)))
+                    # barra di avanzamento: si riempie con il tempo passato, come quella di Kodi
+                    self.getControl(505).setWidth(max(int(PROGRESS_WIDTH * (1 - min(seconds / self.total, 1.0))), 1))
+                except Exception:
+                    pass
+
+            def close(self):
+                xbmcgui.WindowXMLDialog.close(self)
+                try:
+                    os.remove(self.image)
+                except Exception:
+                    pass
+
+        dialog = TraktLogin('TraktLogin.xml', config.get_runtime_path())
+        dialog.show()
+        return dialog
+    except Exception:
+        logger.error(traceback.format_exc())
+        try:
+            os.remove(image)
+        except Exception:
+            pass
+        return None
+
+
 def _wait_for_authorization(item):
     from platformcode import platformtools
 
     monitor = xbmc.Monitor()
-    dialog_auth = platformtools.dialog_progress(
+    dialog_auth = _qr_dialog(item) or platformtools.dialog_progress(
         config.get_localized_string(60251),
         config.get_localized_string(60252) % item.verify_url + '\n' +
         config.get_localized_string(60253) % item.user_code + '\n' +
@@ -378,6 +621,8 @@ def _wait_for_authorization(item):
         while time.time() < deadline:
             waited = 0.0
             while waited < interval:
+                if hasattr(dialog_auth, 'set_remaining'):
+                    dialog_auth.set_remaining(deadline - time.time())
                 if dialog_auth.iscanceled() or monitor.waitForAbort(0.5):
                     config.set_setting("trakt_sync", False)
                     return None
@@ -438,7 +683,7 @@ def token_trakt(item):
         _notify('Errore durante l\'autorizzazione di Trakt')
 
     if not item.folder:
-        if token:
+        if token and not item.manual:
             platformtools.dialog_notification(config.get_localized_string(60255),
                                               config.get_localized_string(60256))
             xbmc.executebuiltin("Container.Refresh")
@@ -455,14 +700,13 @@ def token_trakt(item):
 
 def set_trakt_info(item):
     logger.debug()
+    refresh_playback()
     import xbmcgui
-    from core import scrapertools
     try:
         info = item.infoLabels or {}
         tmdb = info.get('tmdb_id') or info.get('tmdb_id_show')
-        title = info.get('title') or info.get('tvshowtitle') or item.contentSerieName or item.fulltitle
-        ids = jsontools.dump({'tmdb': tmdb, 'tvdb': info.get('tvdb_id'), 'imdb': info.get('imdb_id', ''),
-                              'slug': scrapertools.slugify(title)})
+        # niente slug: ricavato dal titolo italiano o dell'episodio puo' indicare a Trakt un'altra serie
+        ids = jsontools.dump({'tmdb': tmdb, 'tvdb': info.get('tvdb_id'), 'imdb': info.get('imdb_id', '')})
         xbmcgui.Window(10000).setProperty('script.trakt.ids', ids)
         logger.info('Trakt: ids per script.trakt: %s anno=%s tipo=%s' % (ids, info.get('year'), item.contentType))
     except Exception:
@@ -516,7 +760,7 @@ def _parse_movies(items, id_type):
     return id_list
 
 
-def _parse_shows(items, id_map=None, complete=None):
+def _parse_shows(items, id_map=None, complete=None, aired_map=None):
     dict_show = {}
     no_seasons = 0
     for it in items:
@@ -553,6 +797,8 @@ def _parse_shows(items, id_map=None, complete=None):
         if season_dict:
             dict_show[str(tmdb)] = season_dict
             aired = _to_int((it.get('show') or {}).get('aired_episodes'))
+            if aired_map is not None and aired:
+                aired_map[str(tmdb)] = aired
             if complete is not None and aired and watched_count >= aired:
                 complete.append(str(tmdb))
             if id_map is not None and ids.get('trakt'):
@@ -564,13 +810,13 @@ def _parse_shows(items, id_map=None, complete=None):
     return dict_show
 
 
-def _fetch_watched(mediatype, id_type='tmdb', id_map=None, complete=None):
+def _fetch_watched(mediatype, id_type='tmdb', id_map=None, complete=None, aired_map=None):
     if mediatype == 'movies':
         items = _fetch_all('/sync/watched/movies', {}, LIMIT_MOVIES)
         return None if items is None else _parse_movies(items, id_type)
     if mediatype == 'shows':
         items = _fetch_all('/sync/watched/shows', {'extended': 'progress'}, LIMIT_SHOWS)
-        return None if items is None else _parse_shows(items, id_map, complete)
+        return None if items is None else _parse_shows(items, id_map, complete, aired_map)
     return None
 
 
@@ -579,22 +825,26 @@ def _sync_path():
 
 
 def _load_node():
-    node = {}
-    if os.path.exists(_sync_path()):
-        try:
-            node = jsontools.get_node_from_file('trakt', "TRAKT") or {}
-        except Exception:
-            logger.error(traceback.format_exc())
-            node = {}
-    return node
+    data = _read_json(_sync_path())
+    if data is None:                                         # prima versione: la cache era nel file dei token
+        data = _read_json(_data_path(TOKEN_FILE))
+    node = data.get('TRAKT') if data else {}
+    return node if isinstance(node, dict) else {}
 
 
 def _save_node(node):
-    jsontools.update_node(node, 'trakt', 'TRAKT')
+    first = not os.path.exists(_sync_path())
+    if _write_json(_sync_path(), {'TRAKT': node}) and first:
+        # una volta sola: si toglie la vecchia cache dal file dei token
+        with _file_lock:
+            data = _read_json(_data_path(TOKEN_FILE))
+            if data and 'TRAKT' in data:
+                data.pop('TRAKT')
+                _write_json(_data_path(TOKEN_FILE), data)
 
 
 def _shows_meta_missing(node):
-    return 'show_ids' not in node or 'shows_complete' not in node
+    return 'show_ids' not in node or 'shows_complete' not in node or 'show_aired' not in node
 
 
 def get_trakt_watched(id_type, mediatype, update=False):
@@ -615,7 +865,8 @@ def get_trakt_watched(id_type, mediatype, update=False):
 
     id_map = {} if mediatype == 'shows' else None
     complete = [] if mediatype == 'shows' else None
-    data = _fetch_watched(mediatype, 'tmdb', id_map, complete)
+    aired_map = {} if mediatype == 'shows' else None
+    data = _fetch_watched(mediatype, 'tmdb', id_map, complete, aired_map)
     if data is None:
         return cached if cached is not None else empty
 
@@ -623,6 +874,7 @@ def get_trakt_watched(id_type, mediatype, update=False):
     if id_map is not None:
         node['show_ids'] = id_map
         node['shows_complete'] = complete
+        node['show_aired'] = aired_map
     _save_node(node)
     return data
 
@@ -637,11 +889,13 @@ def sync_if_changed(kinds=None, force=False, full=False):
         node = _load_node()
         meta = node.get('sync_meta') or {}
         now = int(time.time())
+        interval = PLAYBACK_INTERVAL if _resume_on() else CHECK_INTERVAL
 
         due = [k for k in kinds
                if force or node.get(k) is None
                or (k == 'shows' and _shows_meta_missing(node))
-               or now - _to_int((meta.get(k) or {}).get('checked')) >= CHECK_INTERVAL]
+               or (_resume_on() and k not in (node.get('playback') or {}))
+               or now - _to_int((meta.get(k) or {}).get('checked')) >= interval]
         if not due:
             return
 
@@ -656,7 +910,7 @@ def sync_if_changed(kinds=None, force=False, full=False):
         for kind in due:
             m = meta.get(kind) or {}
             meta[kind] = m
-            retry_at = now - CHECK_INTERVAL + RETRY_DELAY
+            retry_at = now - interval + RETRY_DELAY
 
             if activities is None and node.get(kind) is not None:
                 m['checked'] = retry_at
@@ -669,7 +923,8 @@ def sync_if_changed(kinds=None, force=False, full=False):
                     or (kind == 'shows' and _shows_meta_missing(node)):
                 id_map = {} if kind == 'shows' else None
                 complete = [] if kind == 'shows' else None
-                data = _fetch_watched(kind, 'tmdb', id_map, complete)
+                aired_map = {} if kind == 'shows' else None
+                data = _fetch_watched(kind, 'tmdb', id_map, complete, aired_map)
                 if data is None:
                     m['checked'] = retry_at
                     continue
@@ -678,8 +933,10 @@ def sync_if_changed(kinds=None, force=False, full=False):
                 if id_map is not None:
                     node['show_ids'] = id_map
                     node['shows_complete'] = complete
+                    node['show_aired'] = aired_map
                 m['activity'] = stamp
             m['checked'] = now
+            _fetch_playback(node, kind, activities, full)    # full: spariscono anche i punti tolti da Trakt
 
         if changed:
             _apply_pending(node)
@@ -742,7 +999,8 @@ def get_completed_seasons(tmdb_id, imdb_id=''):
     entry = (node.get('season_progress') or {}).get(tmdb_id)
     stale = set(entry.get('complete', [])) if entry else set()
     now = int(time.time())
-    if entry and now - _to_int(entry.get('checked')) < SEASON_TTL and entry.get('activity') == activity:
+    if entry and 'aired' in entry and now - _to_int(entry.get('checked')) < SEASON_TTL \
+            and entry.get('activity') == activity:
         return stale
 
     ref = (node.get('show_ids') or {}).get(tmdb_id) or imdb_id
@@ -757,7 +1015,7 @@ def get_completed_seasons(tmdb_id, imdb_id=''):
         logger.error('Trakt: progresso della serie %s non disponibile (HTTP %s)' % (ref, res[0] if res else None))
         return stale
 
-    complete = []
+    complete, aired_map = [], {}
     for season in res[1].get('seasons') or []:
         number = season.get('number')
         if number is None:
@@ -767,11 +1025,12 @@ def get_completed_seasons(tmdb_id, imdb_id=''):
             episodes = season.get('episodes') or []
             aired = len(episodes)
             completed = len([e for e in episodes if e.get('completed')])
+        aired_map[str(number)] = aired
         if aired and completed >= aired:
             complete.append(str(number))
 
     node.setdefault('season_progress', {})[tmdb_id] = {'checked': now, 'activity': activity,
-                                                       'complete': complete}
+                                                       'complete': complete, 'aired': aired_map}
     _save_node(node)
     return set(complete)
 
@@ -853,7 +1112,7 @@ def get_sync_from_file():
 def update_trakt_data(mediatype, trakt_data):
     logger.debug()
 
-    if os.path.exists(_sync_path()):
+    if os.path.exists(_sync_path()) or os.path.exists(_data_path(TOKEN_FILE)):
         trakt_node = _load_node()
         trakt_node[mediatype] = trakt_data
         _save_node(trakt_node)
@@ -873,10 +1132,322 @@ def ask_install_script():
         return
 
 
+def resume_mode():
+    # punto di visione (resume_store): 0 senza database locale (come la stable), 1 con database locale.
+    # La vecchia scelta resume_mode (nascosta) aveva 1 database locale e 2 "Da Trakt": si converte una volta,
+    # 2 diventa database locale con "Riprendi la visione da Trakt" attivo
+    old = config.get_setting('resume_mode')
+    if old in (1, 2):
+        if old == 2:
+            config.set_setting('trakt_resume', True)
+        config.set_setting('resume_store', 1)
+        config.set_setting('resume_mode', 0)
+        return 1
+    return 1 if config.get_setting('resume_store') == 1 else 0
+
+
+def _resume_on():
+    # con Trakt attivo e "Riprendi la visione da Trakt" acceso vale Trakt, qualunque sia il punto di visione scelto
+    resume_mode()
+    return bool(config.get_setting('trakt_sync')) and bool(config.get_setting('trakt_resume'))
+
+
+def status_icons():
+    # icone di stato di serie e stagioni: con il database locale oppure con la ripresa da Trakt
+    return resume_mode() == 1 or _resume_on()
+
+
+def _epoch(stamp):
+    # "2026-11-30T18:05:00.000Z" in secondi. Niente strptime: in Kodi non e' sicuro nei thread
+    try:
+        date, clock = stamp[:19].split('T')
+        y, mo, d = [int(x) for x in date.split('-')]
+        h, mi, s = [int(x) for x in clock.split(':')]
+        return calendar.timegm((y, mo, d, h, mi, s, 0, 0, 0))
+    except (TypeError, ValueError, AttributeError):
+        return 0
+
+
+def _parse_playback(items, kind):
+    # {tmdb: [percentuale, data]} per i film, {tmdb: {'1x5': [percentuale, data]}} per le serie. Tiene il piu recente
+    result = {}
+    for it in items:
+        try:
+            value = [float(it['progress']), _epoch(it.get('paused_at'))]
+            if kind == 'movies':
+                box, key = result, str(it['movie']['ids']['tmdb'])
+            else:
+                tmdb = str(it['show']['ids']['tmdb'])
+                key = '%dx%d' % (int(it['episode']['season']), int(it['episode']['number']))
+                box = result.setdefault(tmdb, {})
+            if key not in box or box[key][1] < value[1]:
+                box[key] = value
+        except (KeyError, TypeError, ValueError):
+            continue
+    return result
+
+
+def _set_pause(node, kind, tmdb, season, episode, value):
+    box = node['playback'][kind]
+    if kind == 'movies':
+        box[tmdb] = value
+    else:
+        box.setdefault(tmdb, {})['%dx%d' % (season, episode)] = value
+
+
+def _apply_paused(node, kind):
+    # Rimette le pause appena fatte che Trakt non ha ancora restituito: quando un video parte Trakt toglie la sua, e la
+    # rimette solo qualche secondo dopo lo stop. Si scartano se confermate, se il titolo e' visto o dopo PAUSE_TTL secondi
+    keep = []
+    now = int(time.time())
+    for entry in node.get('paused') or []:
+        try:
+            k, tmdb, season, episode, progress, ts = entry
+            if k != kind:
+                keep.append(entry)
+                continue
+            box = node['playback'][kind]
+            found = box.get(tmdb) if kind == 'movies' else (box.get(tmdb) or {}).get('%dx%d' % (season, episode))
+            if now - ts > PAUSE_TTL or _is_marked(node, kind, tmdb, season, episode) or (found and found[1] >= ts - 60):
+                continue
+            _set_pause(node, kind, tmdb, season, episode, [progress, ts])
+            keep.append(entry)
+        except Exception:
+            continue
+    if keep:
+        node['paused'] = keep
+    else:
+        node.pop('paused', None)
+
+
+def _fetch_playback(node, kind, activities, force=False):
+    # Punti di ripresa salvati su Trakt: si riscaricano solo se Trakt segnala una pausa o una visione nuova.
+    # Ritorna True se i dati sono cambiati
+    if not _resume_on() or not activities:
+        return False
+    section = activities.get('movies' if kind == 'movies' else 'episodes') or {}
+    stamp = '%s|%s' % (section.get('paused_at'), section.get('watched_at'))
+    meta = node.setdefault('playback_meta', {})
+    # una pausa che Trakt non ha confermato in tempo si ricontrolla
+    force = force or any(e[0] == kind and time.time() - e[5] > PAUSE_TTL for e in node.get('paused') or [])
+    if not force and meta.get(kind) == stamp and kind in (node.get('playback') or {}):
+        return False
+    items = _fetch_all('/sync/playback/%s' % ('movies' if kind == 'movies' else 'episodes'), {}, 100)
+    if items is None:
+        return False
+    node.setdefault('playback', {})[kind] = _parse_playback(items, kind)
+    meta[kind] = stamp
+    _apply_paused(node, kind)
+    return True
+
+
+def refresh_playback():
+    # Prima di riprodurre: controllo leggero (last_activities), cosi il punto lasciato su un altro dispositivo e' aggiornato
+    global _playback_node, _playback_checked
+    if not _resume_on() or not _get_token() or time.time() - _playback_checked < PLAYBACK_TTL:
+        return
+    locked = False
+    try:
+        locked = _sync_lock.acquire(True, 5)
+        if not locked:
+            return
+        _playback_checked = time.time()
+        res = _api_get('/sync/last_activities')
+        if not res or res[0] != 200 or not isinstance(res[1], dict):
+            return
+        node = _load_node()
+        changed = [_fetch_playback(node, kind, res[1]) for kind in ('movies', 'shows')]
+        if any(changed):
+            _save_node(node)
+        _playback_node = None
+    except Exception:
+        logger.error(traceback.format_exc())
+    finally:
+        if locked:
+            _sync_lock.release()
+
+
+_playback_node = None
+_playback_checked = 0
+_resume_pending = None
+
+
+def get_resume(item, local_time, local_seconds=0):
+    # Secondi da cui riprendere secondo Trakt, oppure None se vale il punto locale (voce disattivata, dati di Trakt mai
+    # scaricati, o punto locale non piu vecchio di quello di Trakt). Con la voce attiva un titolo che su Trakt non e'
+    # in pausa non ha punto di ripresa: 0. local_time() e' la data del punto locale. Trakt salva una percentuale: i secondi usano la durata dei dati del titolo e si correggono quando il
+    # video e' partito (vedi _adjust_resume)
+    global _playback_node, _resume_pending
+    _resume_pending = None
+    if not _resume_on() or not _get_token():
+        return None
+    try:
+        info = item.infoLabels
+        tmdb = str(info.get('tmdb_id') or '')
+        if not tmdb:
+            return None
+        if _playback_node is None:
+            _playback_node = _load_node()
+        node = _playback_node
+        playback = node.get('playback') or {}
+        if info.get('mediatype') == 'movie':
+            kind, season, episode = 'movies', None, None
+            entry = (playback.get('movies') or {}).get(tmdb)
+        else:
+            kind, season, episode = 'shows', int(info.get('season')), int(info.get('episode'))
+            entry = ((playback.get('shows') or {}).get(tmdb) or {}).get('%dx%d' % (season, episode))
+        if kind not in playback:
+            return None
+        if not entry or not 0 < entry[0] < _watched_ratio() * 100:
+            return 0
+        if local_seconds > 30 and entry[1] <= local_time() + RESUME_TOLERANCE:
+            return None                                      # stessa pausa o piu recente: i secondi locali sono precisi
+        if _is_marked(node, kind, tmdb, season, episode):
+            return 0
+        # senza durata se ne usa una prudente: partire oltre la fine del video lo chiuderebbe subito
+        from platformcode import platformtools
+        duration = platformtools.get_duration(item) or (SHORT_MOVIE if kind == 'movies' else SHORT_EPISODE)
+        seconds = entry[0] / 100.0 * duration
+        _resume_pending = {'item': (kind, tmdb, season, episode), 'progress': entry[0], 'seconds': seconds}
+        return seconds
+    except (TypeError, ValueError):
+        return None
+    except Exception:
+        logger.error(traceback.format_exc())
+        return None
+
+
+def show_progress(info, local_points):
+    # Serie o stagione in corso, come la videoteca di Kodi: (episodi visti, lasciati a meta, totale). None se non e'
+    # iniziata o e' tutta vista. local_points() sono gli episodi con un punto locale, {'1x2', ...}
+    global _playback_node
+    try:
+        tmdb = str(info.get('tmdb_id') or '')
+        if not tmdb or info.get('mediatype') not in ('tvshow', 'season') or _to_int(info.get('playcount')):
+            return None
+        season = str(info.get('season')) if _is_season(info) else None
+        node = {}
+        if config.get_setting('trakt_sync') and _get_token():
+            if _playback_node is None:
+                _playback_node = _load_node()
+            node = _playback_node
+        playback = node.get('playback') or {}
+        if _resume_on() and 'shows' in playback:
+            limit = _watched_ratio() * 100
+            pauses = playback['shows'].get(tmdb) or {}
+            points = [p for p in pauses if 0 < pauses[p][0] < limit]
+        else:
+            points = local_points()
+
+        seasons = (node.get('shows') or {}).get(tmdb) or {}
+        done = node.get('season_progress') or {}
+        done = done.get(tmdb) or {}
+        if season is None:
+            if tmdb in [str(t) for t in node.get('shows_complete') or []]:
+                return None
+            watched = sum(len(set(seasons[n])) for n in seasons if str(n) != '0')
+            total = _to_int((node.get('show_aired') or {}).get(tmdb))
+        else:
+            if season in (done.get('complete') or []):
+                return None
+            watched = len(set(seasons.get(season) or []))
+            total = _to_int((done.get('aired') or {}).get(season))
+        progress = 0
+        for p in set(points):
+            s, e = p.split('x')
+            if (s == season if season is not None else s != '0') and e not in [str(x) for x in seasons.get(s) or []]:
+                progress += 1
+        if not watched and not progress:
+            return None
+        # senza il totale se ne usa uno piu alto dei visti: la serie non e' finita
+        return watched, progress, max(total, watched + 1)
+    except Exception:
+        logger.error(traceback.format_exc())
+        return None
+
+
+def _pause_local(kind, tmdb, season, episode, progress):
+    # Mette subito nella cache la pausa del video in corso: la lista la mostra senza aspettare Trakt, che poi la conferma
+    global _playback_node
+    if not _resume_on() or not 1 <= progress < _watched_ratio() * 100:
+        return
+    locked = False
+    try:
+        locked = _sync_lock.acquire(True, 5)
+        node = _load_node()
+        box = (node.get('playback') or {}).get(kind)
+        if not _get_token() or not isinstance(box, dict):    # dati mai scaricati: ci pensa sync_if_changed
+            return
+        value = [round(progress, 2), int(time.time())]
+        _set_pause(node, kind, tmdb, season, episode, value)
+        node['paused'] = [e for e in node.get('paused') or [] if e[:4] != [kind, tmdb, season, episode]]
+        node['paused'].append([kind, tmdb, season, episode] + value)
+        _save_node(node)
+        _playback_node = None
+    except Exception:
+        logger.error(traceback.format_exc())
+    finally:
+        if locked:
+            _sync_lock.release()
+
+
+def _adjust_resume(pending):
+    # Il video e' partito dal punto stimato: ora che la durata vera e' nota ci si sposta alla percentuale di Trakt.
+    # Se si e' scelto di partire dall'inizio non si tocca nulla
+    try:
+        monitor, player = xbmc.Monitor(), xbmc.Player()
+        if pending['seconds'] < 90:                      # vicino all'inizio non si distingue, e l'errore e' di pochi secondi
+            return
+        far = 0
+        for _ in range(75):
+            if monitor.waitForAbort(1):
+                return
+            if not player.isPlayingVideo():
+                continue
+            total, now = player.getTotalTime(), player.getTime()
+            if not total:
+                continue
+            playing = _playing_item(player)
+            if playing and playing != pending['item']:
+                return
+            if now > total:
+                continue                                     # tempi assurdi per un attimo, all'avvio da un punto
+            if now > 15 and abs(now - pending['seconds']) > 60:
+                far += 1
+                if far > 2:
+                    return
+                continue
+            far = 0
+            if abs(now - pending['seconds']) <= 60:
+                target = pending['progress'] / 100.0 * total
+                if abs(target - now) > 10 and target < total - 60:
+                    player.seekTime(target)
+                return
+    except Exception:
+        logger.debug('Trakt: punto di ripresa non corretto: %s' % traceback.format_exc())
+
+
+def _update_after_play():
+    # Le richieste di rete aprono il database locale (cache DNS): se resta aperto, il suo thread tiene vivo lo script
+    # e Kodi si blocca in chiusura
+    try:
+        update_all(full=False)
+    finally:
+        try:
+            from core import db
+            db.close()
+        except Exception:
+            logger.debug('Trakt: database non chiuso: %s' % traceback.format_exc())
+
+
 def wait_for_update_trakt():
     logger.debug()
+    if _resume_pending:
+        a = Thread(target=_adjust_resume, args=(_resume_pending,))
+        a.daemon = True
+        a.start()
     # Dopo una riproduzione basta il controllo con last_activities: niente scaricamento completo
-    t = Thread(target=update_all, kwargs={'full': False})
+    t = Thread(target=_update_after_play)
     t.daemon = True
     t.start()
 
@@ -887,7 +1458,7 @@ def _refresh_list(expected=None):
     # lista (altra serie, altra pagina) non si tocca, altrimenti il refresh cadrebbe su quella sbagliata.
     # Ritorna True se ha eseguito il refresh
     try:
-        if xbmc.Player().isPlaying():
+        if not _can_refresh():
             return False
         folder = xbmc.getInfoLabel('Container.FolderPath')
         if expected and folder != expected and 'plugin.video.s4me' in folder:
@@ -902,6 +1473,12 @@ def _refresh_list(expected=None):
     except Exception:
         logger.error(traceback.format_exc())
     return False
+
+
+def _can_refresh():
+    # con un video in corso o una finestra aperta (scelta del server dopo UpNext) l'aggiornamento si accavalla a quello
+    # di Kodi: la lista puo restare vuota o incompleta, o Kodi chiudersi
+    return not xbmc.Player().isPlaying() and not xbmc.getCondVisibility('System.HasActiveModalDialog')
 
 
 def _listing_path():
@@ -1044,6 +1621,7 @@ def _mark_local(kind, tmdb, season=None, episode=None):
             if str(episode) in episodes:
                 return False
             episodes.append(str(episode))
+            _update_complete(node, tmdb)
         # si ricorda il segno: se Trakt risponde con dati vecchi (le sue risposte hanno un ritardo) la
         # sincronizzazione lo rimette finche Trakt non lo conferma (vedi _apply_pending)
         node.setdefault('pending', []).append([kind, str(tmdb), season, episode, int(time.time())])
@@ -1055,6 +1633,20 @@ def _mark_local(kind, tmdb, season=None, episode=None):
     finally:
         if locked:
             _sync_lock.release()
+
+
+def _update_complete(node, tmdb):
+    # Serie completa o no, dagli episodi in cache e da quanti ne sono usciti (speciali esclusi): la spunta della serie
+    # si aggiorna subito anche se Trakt risponde ancora con dati vecchi
+    aired = _to_int((node.get('show_aired') or {}).get(tmdb))
+    if not aired:
+        return
+    seasons = (node.get('shows') or {}).get(tmdb) or {}
+    count = sum(len(set(str(e) for e in seasons[n])) for n in seasons if str(n) != '0')
+    complete = [t for t in node.get('shows_complete') or [] if str(t) != tmdb]
+    if count >= aired:
+        complete.append(tmdb)
+    node['shows_complete'] = complete
 
 
 PENDING_TTL = 600
@@ -1089,6 +1681,7 @@ def _apply_pending(node):
                 if not isinstance(node.get('shows'), dict):
                     continue
                 node['shows'].setdefault(tmdb, {}).setdefault(str(season), []).append(str(episode))
+                _update_complete(node, tmdb)
             keep.append(entry)
             reapplied = True
         except Exception:
@@ -1123,6 +1716,248 @@ def _api_post(path, body, retry=True):
         if refresh_access_token(token):
             return _api_post(path, body, retry=False)
     return code, data, headers
+
+
+def _unmark_local(kind, tmdb, season=None, episode=None):
+    # Toglie il titolo dalla cache locale, compresi i segni in attesa e lo stato di serie e stagione completate
+    locked = False
+    try:
+        locked = _sync_lock.acquire(True, 5)
+        node = _load_node()
+        if kind == 'movies':
+            node['movies'] = [m for m in node.get('movies') or [] if str(m) != tmdb]
+        else:
+            seasons = (node.get('shows') or {}).get(tmdb) or {}
+            if str(season) in seasons:
+                seasons[str(season)] = [e for e in seasons[str(season)] if str(e) != str(episode)]
+            node['shows_complete'] = [t for t in node.get('shows_complete') or [] if str(t) != tmdb]
+            (node.get('season_progress') or {}).pop(tmdb, None)
+        keep = [e for e in node.get('pending') or []
+                if [e[0], str(e[1]), str(e[2]), str(e[3])] != [kind, tmdb, str(season), str(episode)]]
+        if keep:
+            node['pending'] = keep
+        else:
+            node.pop('pending', None)
+        _save_node(node)
+    except Exception:
+        logger.error(traceback.format_exc())
+    finally:
+        if locked:
+            _sync_lock.release()
+
+
+def _trakt_target(item):
+    # Dati del film o dell'episodio per le richieste a Trakt: (kind, tmdb, stagione, episodio, body, nome) oppure None
+    info = item.infoLabels
+    tmdb = str(info.get('tmdb_id') or '')
+    if not tmdb.isdigit():
+        return None
+    if item.contentType == 'movie':
+        return ('movies', tmdb, None, None, {'movies': [{'ids': {'tmdb': int(tmdb)}}]},
+                item.contentTitle or item.fulltitle or item.title)
+    try:
+        season, episode = int(info.get('season')), int(info.get('episode'))
+    except (TypeError, ValueError):
+        return None
+    body = {'shows': [{'ids': {'tmdb': int(tmdb)},
+                       'seasons': [{'number': season, 'episodes': [{'number': episode}]}]}]}
+    return 'shows', tmdb, season, episode, body, '%s %dx%02d' % (item.contentSerieName or item.fulltitle, season, episode)
+
+
+def _changed(res, code, field, kind):
+    # True se Trakt ha davvero aggiunto o tolto almeno una visione
+    if not res or res[0] != code or not isinstance(res[1], dict):
+        return False
+    return _to_int((res[1].get(field) or {}).get('movies' if kind == 'movies' else 'episodes')) > 0
+
+
+def opzioni_trakt(item):
+    # Voce "Opzioni Trakt S4Me" del menu contestuale. I comandi "Segna come visto/non visto" di Kodi scrivono solo nel
+    # database di Kodi: S4Me mostra i visti di Trakt, quindi la spunta non cambierebbe
+    from platformcode import platformtools
+    if item.contentType in ('movie', 'episode'):
+        target = _trakt_target(item)
+        visto, non_visto = _segna_visto, _segna_non_visto
+    else:
+        target = _trakt_group(item)
+        visto, non_visto = _segna_gruppo_visto, _segna_gruppo_non_visto
+    if not target:
+        return
+    scelta = platformtools.dialog_select('Opzioni Trakt S4Me', ['Segna come visto', 'Segna come non visto'])
+    if scelta == 0:
+        visto(target)
+    elif scelta == 1:
+        non_visto(target)
+
+
+def _trakt_group(item):
+    # Serie o stagione intera: (tmdb, stagione oppure None, imdb, nome) oppure None
+    info = item.infoLabels
+    tmdb = str(info.get('tmdb_id') or '')
+    if not tmdb.isdigit():
+        return None
+    name = item.contentSerieName or item.fulltitle
+    if not _is_season(info):
+        return tmdb, None, info.get('imdb_id') or '', name
+    try:
+        season = int(info.get('season'))
+    except (TypeError, ValueError):
+        return None
+    return tmdb, season, info.get('imdb_id') or '', '%s - Stagione %d' % (name, season)
+
+
+def _group_progress(tmdb, season, imdb):
+    # Episodi gia usciti secondo Trakt, di tutta la serie: {stagione: {episodio: visto}}. None se Trakt non risponde.
+    # Speciali esclusi, tranne quando si chiede proprio la stagione 0
+    ref = (_load_node().get('show_ids') or {}).get(tmdb) or imdb or _lookup_trakt_id(tmdb)
+    if not ref:
+        return None
+    specials = 'true' if season == 0 else 'false'
+    res = _api_get('/shows/%s/progress/watched' % ref, {'specials': specials, 'count_specials': 'false'})
+    if not res or res[0] != 200 or not isinstance(res[1], dict):
+        logger.error('Trakt: episodi della serie %s non disponibili (HTTP %s)' % (ref, res[0] if res else None))
+        return None
+    progress = {}
+    for s in res[1].get('seasons') or []:
+        number = s.get('number')
+        if number is None or (number == 0 and season != 0):
+            continue
+        progress[number] = dict((e['number'], bool(e.get('completed'))) for e in s.get('episodes') or []
+                                if e.get('number') is not None)
+    return progress
+
+
+def _group_body(tmdb, episodes):
+    return {'shows': [{'ids': {'tmdb': int(tmdb)},
+                       'seasons': [{'number': s, 'episodes': [{'number': e} for e in sorted(episodes[s])]}
+                                   for s in sorted(episodes)]}]}
+
+
+def _pick(progress, watched):
+    picked = {}
+    for s, eps in progress.items():
+        numbers = [e for e, done in eps.items() if done == watched]
+        if numbers:
+            picked[s] = numbers
+    return picked
+
+
+def _update_group(tmdb, episodes, watched, progress):
+    # Riporta nella cache locale gli episodi appena segnati o tolti, insieme a stagioni e serie completate.
+    # progress e' lo stato letto da Trakt subito prima
+    locked = False
+    try:
+        locked = _sync_lock.acquire(True, 5)
+        node = _load_node()
+        shows = node.get('shows')
+        if not isinstance(shows, dict):                       # cache non ancora creata: ci pensa sync_if_changed
+            return
+        show = shows.setdefault(tmdb, {})
+        now = int(time.time())
+        pending = node.get('pending') or []
+        complete = []
+        for s in progress:
+            changed = [str(e) for e in episodes.get(s) or []]
+            seen = [str(e) for e in progress[s] if progress[s][e]]
+            old = [str(e) for e in show.get(str(s)) or []]
+            if watched:
+                show[str(s)] = old + [e for e in seen + changed if e not in old]
+                pending += [['shows', tmdb, s, int(e), now] for e in changed]
+            else:
+                show[str(s)] = [e for e in old if e not in changed]
+                pending = [x for x in pending if not (x[0] == 'shows' and str(x[1]) == tmdb
+                                                      and str(x[2]) == str(s) and str(x[3]) in changed)]
+            if progress[s] and all(str(e) in show[str(s)] for e in progress[s]):
+                complete.append(str(s))
+        if pending:
+            node['pending'] = pending
+        else:
+            node.pop('pending', None)
+        entry = (node.get('season_progress') or {}).get(tmdb)
+        if entry:
+            entry['complete'] = complete
+        aired = sum(len(progress[s]) for s in progress if s != 0)
+        if aired:
+            node.setdefault('show_aired', {})[tmdb] = aired
+        _update_complete(node, tmdb)
+        _save_node(node)
+    except Exception:
+        logger.error(traceback.format_exc())
+    finally:
+        if locked:
+            _sync_lock.release()
+
+
+def _segna_gruppo(target, watched):
+    from platformcode import platformtools
+    tmdb, season, imdb, name = target
+    progress = _group_progress(tmdb, season, imdb)
+    if progress is None:
+        platformtools.dialog_notification('Trakt', 'Episodi non disponibili o Trakt non risponde')
+        return
+    # si toccano solo gli episodi da cambiare: niente doppioni nello storico
+    episodes = _pick(progress if season is None else dict((n, progress[n]) for n in progress if n == season), not watched)
+    number = sum(len(e) for e in episodes.values())
+    if not number:
+        platformtools.dialog_notification('Trakt', ('Gia visto: %s' if watched else 'Nessuna visione: %s') % name, sound=False)
+        return
+    count = '1 episodio' if number == 1 else '%d episodi' % number
+    if watched:
+        question = 'Segnare come visti su Trakt %s?\n%s' % (count, name)
+    else:
+        question = ('Togliere dai visti di Trakt %s?\n%s\nLe visioni vengono cancellate '
+                    'dallo storico e non si possono recuperare.' % (count, name))
+    if not platformtools.dialog_yesno('Trakt', question):
+        return
+    res = _api_post('/sync/history' if watched else '/sync/history/remove', _group_body(tmdb, episodes))
+    if not _changed(res, 201 if watched else 200, 'added' if watched else 'deleted', 'shows'):
+        logger.error('Trakt: episodi non aggiornati (HTTP %s)' % (res[0] if res else None))
+        platformtools.dialog_notification('Trakt', 'Non aggiornato: titolo non trovato o Trakt non risponde')
+        return
+    _update_group(tmdb, episodes, watched, progress)
+    platformtools.dialog_notification('Trakt', ('Segnato come visto: %s' if watched else 'Tolto dai visti: %s') % name, sound=False)
+    platformtools.itemlist_refresh()
+
+
+def _segna_gruppo_visto(target):
+    _segna_gruppo(target, True)
+
+
+def _segna_gruppo_non_visto(target):
+    _segna_gruppo(target, False)
+
+
+def _segna_visto(target):
+    from platformcode import platformtools
+    kind, tmdb, season, episode, body, name = target
+    if _is_marked(_load_node(), kind, tmdb, season, episode):
+        # niente doppioni nello storico
+        platformtools.dialog_notification('Trakt', 'Gia visto: %s' % name, sound=False)
+        return
+    res = _api_post('/sync/history', body)
+    if not _changed(res, 201, 'added', kind):
+        logger.error('Trakt: visione non aggiunta (HTTP %s)' % (res[0] if res else None))
+        platformtools.dialog_notification('Trakt', 'Non segnato: titolo non trovato o Trakt non risponde')
+        return
+    _mark_local(kind, tmdb, season, episode)
+    platformtools.dialog_notification('Trakt', 'Segnato come visto: %s' % name, sound=False)
+    platformtools.itemlist_refresh()
+
+
+def _segna_non_visto(target):
+    from platformcode import platformtools
+    kind, tmdb, season, episode, body, name = target
+    if not platformtools.dialog_yesno('Trakt', 'Togliere dai visti di Trakt?\n%s\nLe visioni vengono cancellate '
+                                               'dallo storico e non si possono recuperare.' % name):
+        return
+    res = _api_post('/sync/history/remove', body)
+    if not _changed(res, 200, 'deleted', kind):
+        logger.error('Trakt: visione non rimossa (HTTP %s)' % (res[0] if res else None))
+        platformtools.dialog_notification('Trakt', 'Non rimosso: nessuna visione trovata o Trakt non risponde')
+        return
+    _unmark_local(kind, tmdb, season, episode)
+    platformtools.dialog_notification('Trakt', 'Tolto dai visti: %s' % name, sound=False)
+    platformtools.itemlist_refresh()
 
 
 def _own_scrobble():
@@ -1168,7 +2003,7 @@ def _scrobble_async(state, action, item, progress):
 
 
 def _track_playback(state):
-    # Chiamata ogni secondo durante la riproduzione: appena si supera la soglia di S4Me il titolo viene
+    # Chiamata ogni PLAYER_STEP secondi durante la riproduzione: appena si supera la soglia di S4Me il titolo viene
     # segnato nella cache locale. Senza script.trakt manda anche lo scrobble (start all'inizio, stop alla soglia).
     # state = {'item', 'done', 'changed', 'own', 'started', 'scrobbled', 'progress'}
     try:
@@ -1179,11 +2014,26 @@ def _track_playback(state):
         if not (state['item'] and total):
             return
         current = player.getTime()
+        # all'avvio e nei salti Kodi da per un attimo tempi assurdi, che farebbero segnare visto il titolo: vale solo una
+        # lettura che segue la precedente, con la stessa durata e il tempo andato avanti in modo normale
+        now, last = time.time(), state['last']
+        state['last'] = (now, current, total)
+        if current > total or not last or abs(total - last[2]) > 2 or not -1 <= current - last[1] <= now - last[0] + 3:
+            state['over'], state['reads'] = None, 0
+            return
         state['progress'] = current / total * 100.0
+        if not state['paused'] and state['progress'] >= 1:
+            state['paused'] = True               # gia durante il video: allo stop Kodi ridisegna subito la lista
+            _pause_local(*(state['item'] + (state['progress'],)))
         if state['own'] and not state['started']:
             state['started'] = True
             _scrobble_async(state, 'start', state['item'], state['progress'])
-        if not state['done'] and current >= total * _watched_ratio():
+        if current < total * _watched_ratio():
+            state['over'], state['reads'] = None, 0
+            return
+        state['over'] = state['over'] or now
+        state['reads'] += 1
+        if not state['done'] and state['reads'] >= WATCHED_READS and now - state['over'] >= WATCHED_SPAN:
             state['done'] = True
             state['changed'] = _mark_local(*state['item'])
             if state['changed']:
@@ -1195,25 +2045,33 @@ def _track_playback(state):
 
 
 def _refresh_when_ready(tries=10, expected=None):
-    # subito dopo lo stop la finestra puo essere ancora quella del video: si riprova per qualche secondo
-    for _ in range(tries):
-        done = _refresh_list(expected)
-        if done is None:                     # si e' passati a un'altra lista: niente refresh
-            return True
-        if done:
-            return True
-        time.sleep(1)
+    # subito dopo lo stop la finestra puo essere ancora quella del video: si riprova per qualche secondo.
+    # Servono piu conferme di seguito: con UpNext il video successivo e la scelta del server partono subito dopo lo stop
+    monitor = xbmc.Monitor()
+    calm = 0
+    for _ in range(tries + REFRESH_CALM):
+        if not _can_refresh():
+            calm = 0
+        elif calm < REFRESH_CALM:
+            calm += 1
+        else:
+            done = _refresh_list(expected)
+            if done is None:                     # si e' passati a un'altra lista: niente refresh
+                return True
+            if done:
+                return True
+        if monitor.waitForAbort(1):
+            return True                          # Kodi si chiude
     return False
 
 
 def update_all(full=True):
     # full=True (avvio del servizio): ricarica sempre i visti da Trakt, cosi una visione
     # tolta dal sito sparisce. full=False (dopo una riproduzione): ricarica solo se Trakt segnala modifiche
-    from time import sleep
     logger.debug()
+    # attese interrompibili: con sleep il thread non si accorge della chiusura di Kodi e la blocca
+    monitor = xbmc.Monitor()
     if full:
-        # attesa interrompibile: con sleep il thread non si accorge della chiusura di Kodi e la blocca
-        monitor = xbmc.Monitor()
         if monitor.waitForAbort(20):
             return
         while xbmc.Player().isPlaying():
@@ -1229,17 +2087,22 @@ def update_all(full=True):
     for _ in range(60):
         if xbmc.Player().isPlaying():
             break
-        sleep(1)
+        if monitor.waitForAbort(1):
+            return
     state = {'item': None, 'done': False, 'changed': False, 'own': _own_scrobble(), 'started': False,
-             'scrobbled': False, 'progress': 0.0}
+             'scrobbled': False, 'progress': 0.0, 'paused': False, 'last': None, 'over': None, 'reads': 0}
     while xbmc.Player().isPlaying():
         # senza script.trakt si segue il player per tutta la visione (serve il progresso per lo stop finale)
         if not state['done'] or (state['own'] and state['item'] is not None):
             _track_playback(state)
-        sleep(1)
+        if monitor.waitForAbort(PLAYER_STEP):
+            break                            # Kodi si chiude: si salva comunque il punto
     if state['own'] and state['item'] and state['started'] and not state['scrobbled'] and state['progress'] >= 1:
         # visione interrotta sotto la soglia: Trakt salva il punto di ripresa
         _scrobble('stop', state['item'], state['progress'])
+    if state['item'] and not state['done']:
+        _pause_local(*(state['item'] + (state['progress'],)))
+    paused_time = time.time()
     stop_time = time.time() - 1.5            # lo stop e' avvenuto al piu un ciclo di controllo fa
     refreshed = False
     shown = None
@@ -1253,15 +2116,126 @@ def update_all(full=True):
             refreshed = True
         else:
             refreshed = _refresh_when_ready(expected=folder)
+    elif state['item'] and not state['done'] and state['progress'] >= 1 \
+            and _get_float_prop(LAUNCH_PROP) < paused_time:
+        # video interrotto: la lista aperta deve mostrare subito l'icona da finire
+        _refresh_when_ready(tries=30, expected=folder)
     # script.trakt invia la visione a Trakt qualche secondo dopo lo stop: si controlla ogni 2 secondi
     # (solo last_activities, leggero) per tenere i dati allineati. La lista si ridisegna una seconda volta
     # solo se quella gia mostrata non conteneva quello che dice Trakt (altrimenti sarebbe un refresh inutile).
     # I dati possono essere aggiornati anche dal servizio: si confrontano i segni salvati
-    sleep(1)
+    if monitor.waitForAbort(1):
+        return
     for _ in range(30):
         sync_if_changed(force=True, full=False)
         if _stamps() != before:
             if not refreshed or _watched_snapshot() != shown:
                 _refresh_when_ready(expected=folder)
             return
-        sleep(2)
+        if monitor.waitForAbort(2):
+            return
+
+
+# ---------- Dati di visione: eliminare, salvare e ripristinare ----------
+# Punti locali: tabelle viewed e viewed_time di db.sqlite. Dati di Trakt salvati qui: trakt_sync.json e la lista
+# salvata per il ridisegno. L'accesso a Trakt (trakt_data.json) non si tocca mai.
+
+WATCH_BACKUP_VERSION = 1
+
+
+def _local_tables():
+    from core import db
+    return db, db['viewed'], db['viewed_time']
+
+
+def count_local_points():
+    db, viewed, times = _local_tables()
+    try:
+        return len(viewed)
+    finally:
+        db.close()
+
+
+def clear_local_points():
+    # punti di ripresa salvati da S4Me su questo dispositivo
+    db, viewed, times = _local_tables()
+    try:
+        removed = len(viewed)
+        viewed.clear()
+        times.clear()
+        return removed
+    finally:
+        db.close()
+
+
+def clear_trakt_cache():
+    # copia locale dei dati di Trakt: si riscarica alla prossima sincronizzazione. L'account non cambia
+    global _playback_node
+    with _sync_lock:
+        removed = False
+        for path in (_sync_path(), _listing_path()):
+            try:
+                if os.path.exists(path):
+                    os.remove(path)
+                    removed = True
+            except Exception:
+                logger.error(traceback.format_exc())
+        _playback_node = None
+    _set_prop(REFRESH_PROP, '')
+    return removed
+
+
+def export_watch_data(folder):
+    # un solo file JSON con i punti locali e la copia dei dati di Trakt. Ritorna il percorso del file
+    db, viewed, times = _local_tables()
+    try:
+        data = {'s4me_watch_backup': WATCH_BACKUP_VERSION, 'created': int(time.time()),
+                'viewed': dict((k, viewed[k]) for k in viewed.keys()),
+                'viewed_time': dict((k, times[k]) for k in times.keys()),
+                'trakt': _load_node()}
+    finally:
+        db.close()
+    from core import filetools
+    name = 'S4Me_dati_visione_%s.json' % time.strftime('%Y%m%d_%H%M')
+    path = filetools.join(folder, name)
+    if not filetools.write(path, json.dumps(data, indent=1)):
+        return None
+    return path
+
+
+def import_watch_data(path):
+    # rimette i dati di un file salvato con export_watch_data. Ritorna il numero di punti locali, None se il file
+    # non e' una copia di S4Me
+    from core import filetools
+    try:
+        data = json.loads(filetools.read(path) or '')
+    except Exception:
+        return None
+    if not isinstance(data, dict) or data.get('s4me_watch_backup') != WATCH_BACKUP_VERSION:
+        return None
+    viewed_data = data.get('viewed') or {}
+    times_data = data.get('viewed_time') or {}
+    if not isinstance(viewed_data, dict) or not isinstance(times_data, dict):
+        return None
+    db, viewed, times = _local_tables()
+    try:
+        viewed.clear()
+        times.clear()
+        for k, v in viewed_data.items():
+            viewed[k] = v
+        for k, v in times_data.items():
+            times[k] = v
+    finally:
+        db.close()
+    node = data.get('trakt')
+    if isinstance(node, dict) and node:
+        global _playback_node
+        with _sync_lock:
+            _save_node(node)
+            _playback_node = None
+            try:
+                if os.path.exists(_listing_path()):
+                    os.remove(_listing_path())
+            except Exception:
+                pass
+    return len(viewed_data)
