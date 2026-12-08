@@ -5,7 +5,7 @@
 # Mostra le categorie di TMDB (film e serie) e al click riproduce subito: il video si chiede direttamente ai player
 # raggiungibili da un id (VixSrc con l'id TMDB, vidxgo con l'id IMDb), senza cercare il titolo nei siti.
 # I riferimenti sono solo id, quindi il canale non dipende dai domini dei siti e i widget non si rompono.
-# Gli anime che quei player non hanno si cercano per id AniList o MyAnimeList nel modulo tmdb_anime (facoltativo).
+# Per gli anime si aggiungono i server trovati per id AniList o MyAnimeList dal modulo tmdb_anime (facoltativo).
 # Tutto il resto lo fa S4Me: autoplay o finestra dei server, e "Cerca negli altri canali" dal menu contestuale.
 
 import sys
@@ -1551,10 +1551,10 @@ def findvideos(item):
         return []
     _avvia_upnext(item)
     server = _diretti(item)
-    if not server:
-        # anime che i player diretti non hanno: scheda trovata per id (modulo tmdb_anime), poi stesso controllo dei server.
-        # Prima la versione doppiata in italiano; la sottotitolata solo se quella manca o il suo server non e valido
-        server = _server_validi(_da_anime(item, 'ITA')) or _server_validi(_da_anime(item, 'Sub-ITA'))
+    # anime: scheda trovata per id (modulo tmdb_anime, lista vuota per gli altri titoli), poi stesso controllo dei server.
+    # Si aggiungono dopo i player diretti, che sono in elenco anche quando non hanno il titolo.
+    # Prima la versione doppiata in italiano; la sottotitolata solo se quella manca o il suo server non e valido
+    server += _server_validi(_da_anime(item, 'ITA')) or _server_validi(_da_anime(item, 'Sub-ITA'))
     _id_per_trakt(item, server)
     for voce in server:
         # nella finestra dei server S4Me mostra serverName e ch_name

@@ -9,7 +9,7 @@
 #  3. dall'elenco episodi della scheda si prende l'episodio giusto e si chiedono i server al canale animeunity.
 # Il canale chiede prima la versione doppiata in italiano; solo se non c'e (o non ha l'episodio) chiede la sottotitolata.
 #
-# Il canale TMDb chiama server(item) solo se i player diretti (VixSrc, vidxgo) non hanno il titolo.
+# Il canale TMDb chiama server(item) per ogni titolo e mette questi server dopo i player diretti (VixSrc, vidxgo).
 
 import json
 import re
