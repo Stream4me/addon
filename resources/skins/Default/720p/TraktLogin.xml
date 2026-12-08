@@ -1,0 +1,124 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Accesso a Trakt: stessa grafica della finestra di avanzamento di Kodi, con il QR del link di attivazione -->
+<window>
+    <defaultcontrol always="true">504</defaultcontrol>
+    <coordinates>
+        <left>307</left>
+        <top>199</top>
+    </coordinates>
+    <controls>
+        <control type="group">
+            <animation type="WindowOpen" reversible="false">
+                <effect type="fade" start="0" end="100" time="150" />
+            </animation>
+            <animation type="WindowClose" reversible="false">
+                <effect type="fade" start="100" end="0" time="150" />
+            </animation>
+            <!-- fondo e barra del titolo -->
+            <control type="image">
+                <left>0</left>
+                <top>0</top>
+                <width>667</width>
+                <height>323</height>
+                <texture colordiffuse="FF1A2123">white.png</texture>
+            </control>
+            <control type="image">
+                <left>0</left>
+                <top>0</top>
+                <width>667</width>
+                <height>47</height>
+                <texture colordiffuse="FF147995">white.png</texture>
+            </control>
+            <control type="label">
+                <left>27</left>
+                <top>0</top>
+                <width>627</width>
+                <height>47</height>
+                <font>font32_title</font>
+                <label>$ADDON[plugin.video.s4me 60251]</label>
+                <aligny>center</aligny>
+                <textcolor>FFFFFFFF</textcolor>
+                <shadowcolor>FF000000</shadowcolor>
+            </control>
+            <!-- QR e testo -->
+            <control type="image" id="501">
+                <left>20</left>
+                <top>60</top>
+                <width>147</width>
+                <height>147</height>
+                <aspectratio>keep</aspectratio>
+            </control>
+            <control type="textbox" id="502">
+                <left>183</left>
+                <top>57</top>
+                <width>463</width>
+                <height>150</height>
+                <font>font12</font>
+                <textcolor>FFFFFFFF</textcolor>
+                <align>left</align>
+                <aligny>top</aligny>
+            </control>
+            <control type="label" id="503">
+                <left>183</left>
+                <top>210</top>
+                <width>463</width>
+                <height>20</height>
+                <font>font12</font>
+                <textcolor>FFB0B0B0</textcolor>
+                <aligny>center</aligny>
+            </control>
+            <!-- barra di avanzamento: bordo bianco e riempimento con il tempo passato -->
+            <control type="image">
+                <left>20</left>
+                <top>243</top>
+                <width>627</width>
+                <height>2</height>
+                <texture>white.png</texture>
+            </control>
+            <control type="image">
+                <left>20</left>
+                <top>258</top>
+                <width>627</width>
+                <height>2</height>
+                <texture>white.png</texture>
+            </control>
+            <control type="image">
+                <left>20</left>
+                <top>243</top>
+                <width>2</width>
+                <height>17</height>
+                <texture>white.png</texture>
+            </control>
+            <control type="image">
+                <left>645</left>
+                <top>243</top>
+                <width>2</width>
+                <height>17</height>
+                <texture>white.png</texture>
+            </control>
+            <control type="image" id="505">
+                <left>23</left>
+                <top>246</top>
+                <width>1</width>
+                <height>11</height>
+                <texture colordiffuse="FF0F84A5">white.png</texture>
+            </control>
+            <!-- Annulla -->
+            <control type="button" id="504">
+                <left>247</left>
+                <top>271</top>
+                <width>173</width>
+                <height>40</height>
+                <label>$LOCALIZE[222]</label>
+                <font>font13</font>
+                <textcolor>FFFFFFFF</textcolor>
+                <focusedcolor>FFFFFFFF</focusedcolor>
+                <align>center</align>
+                <aligny>center</aligny>
+                <texturefocus colordiffuse="FF0F84A5">white.png</texturefocus>
+                <texturenofocus colordiffuse="FF2A3437">white.png</texturenofocus>
+                <pulseonselect>no</pulseonselect>
+            </control>
+        </control>
+    </controls>
+</window>
