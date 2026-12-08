@@ -25,8 +25,10 @@ class nested_dict_sqlite(defaultdict):
         return value
 
     def close(self):
-        for key in self.keys():
-            self[key].close()
+        # copia dell'elenco: altri thread (es. sincronizzazione Trakt, cache DNS) possono aprire
+        # una tabella mentre si chiude, e scorrere il dizionario originale darebbe RuntimeError
+        for table in list(self.values()):
+            table.close()
         self.clear()
 
 

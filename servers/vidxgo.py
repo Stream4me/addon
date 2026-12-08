@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 
-import base64, json, re, threading, time, traceback, uuid
+import base64, json, re, sys, threading, time, traceback, uuid
 import urllib.parse
 
 from core import httptools
@@ -23,15 +23,26 @@ PLAY_HEADERS = {
 
 REFRESH_GRACE = 60
 RELAY_CONNECT_TIMEOUT = 10
-RELAY_READ_TIMEOUT = 30
+# Kodi rinuncia a una richiesta dopo 20 s: verso il CDN si resta sempre sotto, cosi' nessuna richiesta
+# tiene occupato il player fino al suo timeout (playlist e sonde brevi, segmenti piu' lunghi)
+TIMEOUT_PLAYLIST = (5, 8)
+TIMEOUT_SEGMENTI = (10, 20)
+# la pagina del player a volte impiega oltre 10 s a rispondere
+TIMEOUT_PAGINA = 20
+CACHE_PLAYLIST = 20  # secondi: una playlist piu' recente si serve senza rete
 HB_INTERVALLO = 50
-ATTESA_AVVIO = 30
-POLL = 2
+# prima dell'apertura del video possono esserci la scelta "Riproduci vidxgo" e la proposta di ripresa:
+# il proxy aspetta la prima richiesta di Kodi senza fretta (un nuovo avvio lo chiude comunque)
+ATTESA_AVVIO = 300
+ATTIVO = 10  # secondi dall'ultima richiesta in cui il proxy si considera in uso senza chiedere a Kodi
+POLL = 1
 
 _PROXY = {'server': None, 'port': 0, 'base': '', 'imdb': '', 'fresh_query': '',
           'dur': 0, 't0': 0.0, 'last_hb': 0.0, 'expire_ms': 0,
-          'hb_type': 'movie', 'last_req': 0.0, 'embed_url': ''}
+          'hb_type': 'movie', 'last_req': 0.0, 'richieste': 0, 'embed_url': ''}
 _HB = {'sid': ''}
+_CACHE = {}  # path della playlist -> (istante, content-type, corpo riscritto)
+_STOP = {'thread': None}  # invio dello stop al sito ancora in corso
 _REFRESH_LOCK = threading.Lock()
 _SESSION = [None]
 
@@ -76,70 +87,97 @@ def _refresh_token():
         _REFRESH_LOCK.release()
 
 
-def _send_heartbeat(pos):
-    payload = {"sid": _HB['sid'], "v": 2, "imdb": _PROXY['imdb'],
-               "type": _PROXY['hb_type'], "pos": int(pos),
-               "dur": int(_PROXY.get('dur') or 0),
-               "playing": 1, "ref": HOST + "/", "dm": "PC Linux"}
+def _dati_heartbeat(pos, playing=1):
+    return {"sid": _HB['sid'], "v": 2, "imdb": _PROXY['imdb'],
+            "type": _PROXY['hb_type'], "pos": int(pos),
+            "dur": int(_PROXY.get('dur') or 0),
+            "playing": playing, "ref": HOST + "/", "dm": "PC Linux"}
+
+
+def _send_heartbeat(pos, payload=None, timeout=RELAY_CONNECT_TIMEOUT + 1):
+    payload = payload or _dati_heartbeat(pos)
     try:
-        httptools.downloadpage(HOST + '/hb', post=json.dumps(payload),
-                               headers={'Referer': HOST + '/', 'Origin': HOST,
-                                        'Content-Type': 'application/json', 'Accept': '*/*'},
-                               timeout=RELAY_CONNECT_TIMEOUT + 1, alfa_s=True)
+        r = httptools.downloadpage(HOST + '/hb', post=json.dumps(payload),
+                                   headers={'Referer': HOST + '/', 'Origin': HOST,
+                                            'Content-Type': 'application/json', 'Accept': '*/*'},
+                                   timeout=timeout, alfa_s=True)
+        return r.code
     except Exception:
         logger.error('vidxgo heartbeat fallito: ' + traceback.format_exc()[-200:])
+        return None
 
 
 def _custode(srv):
-    """Un solo thread: heartbeat, rinnovo token e chiusura del proxy a fine riproduzione."""
-    player = monitor = None
+    """Un solo thread: heartbeat, rinnovo token e chiusura del proxy a fine riproduzione.
+    Attesa con time.sleep e nessuna altra API di Kodi oltre a isPlaying: il thread non deve tenere
+    occupato l'interprete mentre Kodi sonda l'URL appena chiuso."""
+    player = None
     try:
         import xbmc
-        player, monitor = xbmc.Player(), xbmc.Monitor()
+        player = xbmc.Player()
     except Exception:
         pass
-    visto_play = False
-    fermo = 0
+    inizio = time.time()
     while _PROXY['server'] is srv:
-        if monitor is not None:
-            if monitor.waitForAbort(POLL):
-                break
-        else:
-            time.sleep(POLL)
-        try:
-            in_play = bool(player.isPlaying()) if player is not None else False
-        except Exception:
-            in_play = False
-        if in_play:
-            visto_play = True
-            fermo = 0
-            _PROXY['last_req'] = time.time()
-            now = time.time()
-            if now - _PROXY['last_hb'] >= HB_INTERVALLO:
-                _PROXY['last_hb'] = now
-                _send_heartbeat(now - _PROXY['t0'])
-            if _scadenza_vicina():
-                _refresh_token()
-        elif visto_play:
-            fermo += 1
-            if fermo >= 2:
-                break
-        elif time.time() - _PROXY['last_req'] > ATTESA_AVVIO:
+        time.sleep(POLL)
+        if _PROXY['server'] is not srv:
             break
+        if not _PROXY['richieste']:
+            # Kodi non ha ancora chiesto nulla (puo' metterci diversi secondi ad aprire il file):
+            # nessuna chiamata a Kodi, anche all'apertura sonda l'URL. Si rinuncia dopo ATTESA_AVVIO.
+            if time.time() - inizio > ATTESA_AVVIO:
+                break
+            continue
+        if time.time() - _PROXY['last_req'] < ATTIVO:
+            # Kodi sta chiedendo segmenti: e' in riproduzione, non serve chiederglielo. Dopo lo stop Kodi
+            # sonda l'URL appena chiuso: una chiamata a Kodi in quel momento tiene occupato l'interprete,
+            # il proxy non risponde e Kodi resta fermo 20 s per sonda.
+            in_play = True
+        else:
+            try:
+                in_play = bool(player.isPlaying()) if player is not None else False
+            except Exception:
+                in_play = False
+        if not in_play:
+            # riproduzione finita: si chiude al primo giro
+            break
+        now = time.time()
+        if now - _PROXY['last_hb'] >= HB_INTERVALLO:
+            _PROXY['last_hb'] = now
+            _send_heartbeat(now - _PROXY['t0'])
+        if _scadenza_vicina():
+            _refresh_token()
     _chiudi(srv)
     logger.info('vidxgo proxy chiuso')
 
 
 def _chiudi(srv):
+    """Stato ripulito subito; shutdown e server_close in un thread a parte, cosi' chi chiama
+    (il custode, oppure S4Me dentro serverWindow) non resta fermo ad aspettarli."""
     srv._stopping = True
-    try:
-        srv.shutdown()
-        srv.server_close()
-    except Exception:
-        pass
+    stop = None
     if _PROXY['server'] is srv:
+        # a fine riproduzione il player del sito invia playing=0: si fa lo stesso
+        if _PROXY['richieste'] and _HB['sid']:
+            stop = _dati_heartbeat(time.time() - _PROXY['t0'], playing=0)
         _PROXY['server'] = None
         _PROXY['port'] = 0
+        _CACHE.clear()
+
+    def giu():
+        if stop:
+            codice = _send_heartbeat(0, payload=stop, timeout=5)
+            logger.info('vidxgo stop inviato al sito (%s)' % codice)
+        try:
+            srv.shutdown()
+            srv.server_close()
+        except Exception:
+            pass
+
+    t = threading.Thread(target=giu, daemon=True)
+    if stop:
+        _STOP['thread'] = t
+    t.start()
 
 
 _HOOK = {'fatto': False}
@@ -147,8 +185,9 @@ _HOOK = {'fatto': False}
 
 def _installa_aggancio():
     """Dopo lo stop il proxy locale non serve piu: lo si chiude prima di riaprire la finestra dei
-    server, e si rallenta il ciclo del 'segna come visto' che altrimenti gira senza pause e
-    blocca Kodi. Non si toccano i file di S4Me."""
+    server. Il ciclo del 'segna come visto' chiede a Kodi isPlaying senza pause: con una pausa in
+    Python puro (time.sleep) l'interprete resta libero e il proxy risponde alla sonda di fine
+    riproduzione. Non si toccano i file di S4Me."""
     if _HOOK['fatto']:
         return
     try:
@@ -159,10 +198,20 @@ def _installa_aggancio():
         def serverWindow(item, *a, **k):
             if getattr(item, 'server', '') == 'vidxgo':
                 _stop_proxy()
+            # lo stop passa da httptools, che scrive la cache DNS nel db di S4Me: la finestra
+            # chiude il db, e farlo mentre l'altro thread ci scrive da' errore e la finestra non si apre
+            t = _STOP['thread']
+            if t is not None and t.is_alive():
+                t.join(6)
             return originale_finestra(item, *a, **k)
 
         def is_playing():
-            if 'mark_as_watched' in threading.current_thread().name:
+            # con Python 3.8 il nome del thread non contiene la funzione: si guarda chi chiama
+            try:
+                chiamante = sys._getframe(1).f_code.co_name
+            except Exception:
+                chiamante = ''
+            if chiamante == 'mark_as_watched_subThread' and _PROXY['server'] is not None:
                 time.sleep(0.5)
             return originale_in_riproduzione()
 
@@ -174,8 +223,9 @@ def _installa_aggancio():
 
 
 def _stop_proxy():
-    if _PROXY['server'] is not None:
-        _chiudi(_PROXY['server'])
+    srv = _PROXY['server']
+    if srv is not None:
+        _chiudi(srv)
 
 
 def _riscrivi_m3u8(text, req_path, query):
@@ -229,8 +279,7 @@ def _start_proxy():
         protocol_version = 'HTTP/1.1'
         timeout = 20
 
-        def _scarica(self, url, headers):
-            rt = (RELAY_CONNECT_TIMEOUT, RELAY_READ_TIMEOUT)
+        def _scarica(self, url, headers, rt):
             r = _sessione().get(url, headers=headers, timeout=rt, stream=True)
             if r.status_code in (403, 429) and _PROXY.get('embed_url') and \
                     time.time() - _PROXY['t0'] > REFRESH_GRACE:
@@ -240,30 +289,50 @@ def _start_proxy():
                     r = _sessione().get(url, headers=headers, timeout=rt, stream=True)
             return r
 
+        def _invia_playlist(self, codice, ct, corpo, con_corpo):
+            self.send_response(codice)
+            self.send_header('Content-Type', ct or 'application/vnd.apple.mpegurl')
+            self.send_header('Content-Length', str(len(corpo)))
+            self.end_headers()
+            if con_corpo:
+                self.wfile.write(corpo)
+
         def _relay(self, con_corpo):
             _PROXY['last_req'] = time.time()
+            _PROXY['richieste'] += 1
             path = self.path.partition('?')[0]
+            playlist = path.lower().endswith('.m3u8')
+            if playlist:
+                # HEAD e Range (le sonde di Kodi, anche a fine riproduzione) dalla cache senza rete;
+                # GET dalla cache se la playlist e' recente
+                c = _CACHE.get(path)
+                if c and (not con_corpo or self.headers.get('Range') or time.time() - c[0] < CACHE_PLAYLIST):
+                    try:
+                        self._invia_playlist(200, c[1], c[2], con_corpo)
+                    except (ConnectionResetError, BrokenPipeError, ConnectionAbortedError):
+                        pass
+                    return
             url = _PROXY['base'] + path
             if _PROXY['fresh_query']:
                 url += '?' + _PROXY['fresh_query']
-            h = {'Range': self.headers['Range']} if self.headers.get('Range') else {}
+            h = {'Range': self.headers['Range']} if self.headers.get('Range') and not playlist else {}
             try:
-                r = self._scarica(url, h)
+                r = self._scarica(url, h, TIMEOUT_PLAYLIST if playlist else TIMEOUT_SEGMENTI)
             except Exception as e:
                 logger.error('vidxgo relay: %s' % str(e)[:150])
-                self.send_error(502)
+                try:
+                    self.send_error(502)
+                except Exception:
+                    pass
                 return
             try:
                 ct = r.headers.get('Content-Type') or ''
-                if 'mpegurl' in ct.lower() or path.lower().endswith('.m3u8'):
+                if 'mpegurl' in ct.lower() or playlist:
                     corpo = _riscrivi_m3u8(r.content.decode('utf-8', 'replace'), path,
                                            _PROXY['fresh_query']).encode('utf-8')
-                    self.send_response(r.status_code)
-                    self.send_header('Content-Type', ct or 'application/vnd.apple.mpegurl')
-                    self.send_header('Content-Length', str(len(corpo)))
-                    self.end_headers()
-                    if con_corpo:
-                        self.wfile.write(corpo)
+                    if r.status_code == 200:
+                        _CACHE[path] = (time.time(), ct, corpo)
+                    self._invia_playlist(r.status_code, ct, corpo, con_corpo)
                     return
                 self.send_response(r.status_code)
                 if ct:
@@ -302,6 +371,7 @@ def _start_proxy():
         return 0
     _PROXY['port'] = srv.server_address[1]
     _PROXY['server'] = srv
+    _PROXY['richieste'] = 0
     _PROXY['last_req'] = time.time()
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     threading.Thread(target=_custode, args=(srv,), daemon=True).start()
@@ -369,8 +439,11 @@ def extract_embed(embed_url, referer=None, timeout=10, senza_cf=False):
     if codice != 200:
         # con un errore di connessione la risposta non ha gli header: non deve dare un secondo errore
         intestazioni = getattr(resp, 'headers', None) or {}
+        # con un errore di rete httptools mette il traceback al posto del codice: conta la fine
+        testo = str(codice)
+        testo = testo[:60] if len(testo) < 60 else testo.strip().splitlines()[-1][-200:]
         logger.error('vidxgo: pagina del player %s (cf-mitigated=%s)'
-                     % (str(codice)[:60], intestazioni.get('cf-mitigated')))
+                     % (testo, intestazioni.get('cf-mitigated')))
         return None, 0, codice
     for blob in _decode_xor_blocks(resp.data or ''):
         sm = re.search(r'currentSrc\s*=\s*["\'](https?:[^"\']+?\.m3u8[^"\']*)["\']',
@@ -447,14 +520,34 @@ def _leggi_embed(page_url, controllo=False):
     c = _EMBED_CACHE.get(page_url)
     if c and time.time() - c[0] < 60:
         return c[1]
+    t = _STOP['thread']
+    if t is not None and t.is_alive():
+        # lo stop della riproduzione precedente arriva al sito prima della nuova lettura della pagina
+        t.join(6)
     try:
-        esito = extract_embed(page_url, timeout=6, senza_cf=controllo)
+        esito = extract_embed(page_url, timeout=TIMEOUT_PAGINA, senza_cf=controllo)
     except Exception:
         logger.error('vidxgo: lettura del player: ' + traceback.format_exc()[-200:])
         return (None, 0, None)
     if esito[0] or esito[2] in (404, 410):
         _EMBED_CACHE[page_url] = (time.time(), esito)
     return esito
+
+
+def _server_video_raggiungibile(stream_url):
+    """La pagina indica un solo server video per titolo, e a volte e' un server spento o non
+    raggiungibile: Kodi resterebbe ad aspettare a vuoto. Conta solo l'errore di connessione."""
+    try:
+        r = _sessione().get(stream_url, timeout=TIMEOUT_PLAYLIST, stream=True)
+        r.close()
+        return True
+    except Exception as e:
+        import requests
+        if isinstance(e, requests.exceptions.ConnectionError):
+            logger.error('vidxgo: server video %s non raggiungibile'
+                         % urllib.parse.urlparse(stream_url).netloc)
+            return False
+        return True
 
 
 def test_video_exists(page_url):
@@ -464,6 +557,8 @@ def test_video_exists(page_url):
             if not url:
                 if codice in (404, 410):
                     return False, 'Contenuto non disponibile su vidxgo'
+                return False, MSG_CDN
+            if not _server_video_raggiungibile(url):
                 return False, MSG_CDN
     except Exception:
         logger.error('vidxgo test_video_exists: ' + traceback.format_exc()[-150:])
