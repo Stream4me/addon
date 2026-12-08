@@ -16,6 +16,24 @@
     ],
     "settings": [
         {
+            "id": "lingua",
+            "type": "list",
+            "label": "Lingua e paese di titoli e trame",
+            "default": 0,
+            "enabled": true,
+            "visible": true,
+            "lvalues": [
+                "Italiano (Italia)",
+                "English (United States)",
+                "English (United Kingdom)",
+                "Espanol (Espana)",
+                "Francais (France)",
+                "Deutsch (Deutschland)",
+                "Portugues (Portugal)",
+                "Portugues (Brasil)"
+            ]
+        },
+        {
             "id": "al_click",
             "type": "list",
             "label": "Al click sul contenuto",

@@ -164,7 +164,8 @@ def mainlist(item):
 
 
 def _cerca_cartella(item, titolo, contenuto, args=''):
-    # come TMDb Helper: "Cerca" e' una cartella con la ricerca, le ultime ricerche e la voce per cancellarle
+    # Cartella "Cerca": se non ci sono ricerche passate apre subito la tastiera, altrimenti mostra
+    # "Nuova ricerca", le ultime ricerche e la voce per cancellarle (si decide in cerca_cartella, al clic)
     return Item(channel=item.channel, title=support.typo(titolo, 'bold'), action='peliculas', args='cerca_cartella',
                 tipo_ricerca=contenuto, args_ricerca=args, thumbnail=support.thumb('search'), folder=True)
 
@@ -212,12 +213,50 @@ def _date(percorso):
     return percorso
 
 
-def _tmdb(percorso, pagina=None):
+# lingua e paese degli elenchi, come TMDb Helper: la lingua per titoli e trame, il paese per uscite al cinema e piattaforme
+LINGUE = ['it-IT', 'en-US', 'en-GB', 'es-ES', 'fr-FR', 'de-DE', 'pt-PT', 'pt-BR']
+try:
+    LINGUA = LINGUE[int(config.get_setting('lingua', 'tmdb') or 0)]
+except (TypeError, ValueError, IndexError):
+    LINGUA = LINGUE[0]
+PAESE = LINGUA.split('-')[1]
+
+# parole frequenti nelle trame, per capire se TMDB ha risposto nella lingua chiesta
+_PAROLE = {'it': ('il', 'di', 'che', 'la', 'un', 'una', 'del', 'della', 'per', 'con', 'sono', 'nel'),
+           'es': ('el', 'de', 'que', 'la', 'los', 'una', 'del', 'por', 'con', 'las', 'para', 'es'),
+           'fr': ('le', 'de', 'et', 'la', 'les', 'des', 'une', 'du', 'dans', 'est', 'pour', 'qui'),
+           'de': ('der', 'die', 'und', 'das', 'ein', 'eine', 'mit', 'ist', 'den', 'sich', 'von', 'nicht'),
+           'pt': ('o', 'de', 'que', 'a', 'um', 'uma', 'do', 'da', 'com', 'para', 'os', 'em')}
+_INGLESE = ('the', 'and', 'of', 'to', 'is', 'his', 'her', 'with', 'their', 'who', 'when', 'an')
+
+
+def _tmdb(percorso, pagina=None, lingua=None):
+    percorso = percorso.replace('region=IT', 'region=%s' % PAESE)
     sep = '&' if '?' in percorso else '?'
-    url = '%s/%s%sapi_key=%s&language=%s' % (tmdb.host, percorso, sep, tmdb.api, tmdb.def_lang)
+    url = '%s/%s%sapi_key=%s&language=%s' % (tmdb.host, percorso, sep, tmdb.api, lingua or LINGUA)
     if pagina:
         url += '&page=%d' % pagina
     return url
+
+
+def _in_inglese(dati):
+    # True se le trame sono in inglese anche se e' stata chiesta un'altra lingua. A volte TMDB risponde cosi per
+    # un elenco intero (tutte le trame e i titoli in inglese), poi torna normale
+    parole = _PAROLE.get(LINGUA.split('-')[0])
+    if not parole:
+        return False
+    inglesi = proprie = 0
+    for r in dati.get('results') or []:
+        testo = (r.get('overview') or '').lower().split()
+        if len(testo) < 8:
+            continue
+        en = sum(1 for p in testo if p in _INGLESE)
+        loc = sum(1 for p in testo if p in parole)
+        if en > loc:
+            inglesi += 1
+        else:
+            proprie += 1
+    return inglesi >= 5 and inglesi > proprie * 2
 
 
 def _latino(testo):
@@ -235,7 +274,7 @@ def _titoli_latini(dati, percorso, pagina):
         if not mancanti:
             break
         try:
-            url = _tmdb(percorso, pagina).replace('language=%s' % tmdb.def_lang, 'language=%s' % lingua)
+            url = _tmdb(percorso, pagina, lingua)
             altra = tmdb.Tmdb.get_json(url, cache=False) or {}
         except Exception:
             logger.error('tmdb: titoli in %s non disponibili' % lingua)
@@ -263,7 +302,7 @@ def _trame_inglesi(risultati, percorso, pagina):
     if not senza:
         return
     try:
-        url = _tmdb(percorso, pagina).replace('language=%s' % tmdb.def_lang, 'language=en-US')
+        url = _tmdb(percorso, pagina, 'en-US')
         altra = tmdb.Tmdb.get_json(url, cache=False) or {}
     except Exception:
         logger.error('tmdb: trame in inglese non disponibili')
@@ -333,6 +372,12 @@ def _senza_durata_a_destra():
         logger.error('tmdb: metodo di ordinamento non impostato')
 
 
+def ridisegno(item):
+    # chiamata dal launcher quando ridisegna una lista salvata dopo una visione
+    if item.action in ('peliculas', 'seasons', 'episodios', 'search'):
+        _senza_durata_a_destra()
+
+
 def _elemento(r, tipo, base, latini=None):
     # un elemento costruito solo con i dati gia presenti nella risposta di TMDB: nessuna chiamata in piu
     tmdb_id = r.get('id')
@@ -398,13 +443,22 @@ def _elenco(percorso, pagina, tipo):
         logger.error('tmdb: cache degli elenchi non leggibile')
     try:
         dati = tmdb.Tmdb.get_json(chiave, cache=False) or {}
+        if _in_inglese(dati):
+            # risposta in inglese invece che nella lingua scelta: si richiede saltando la cache del server di TMDB
+            logger.info('tmdb: elenco arrivato in inglese, lo richiedo di nuovo')
+            dati = tmdb.Tmdb.get_json('%s&_=%d' % (chiave, int(time.time())), cache=False) or {}
     except Exception:
         logger.error('tmdb: elenco non disponibile')
         return {}, {}
     if not dati.get('results'):
         return dati, {}
+    sbagliato = _in_inglese(dati)
     latini = _titoli_latini(dati, percorso, pagina)
     _durate(dati.get('results') or [], tipo)
+    if sbagliato:
+        # ancora in inglese: si mostra, ma non si salva, cosi la prossima apertura lo riscarica
+        logger.info('tmdb: elenco ancora in inglese, non salvato in cache')
+        return dati, latini
     try:
         db['tmdb_elenchi'][chiave] = [(dati, latini), datetime.now()]
     except Exception:
@@ -510,9 +564,17 @@ def _salva_storia(chiave, testo):
 def cerca_cartella(item):
     contenuto = item.tipo_ricerca or 'undefined'
     args = item.args_ricerca or ''
-    nome = {'movie': 'film', 'tvshow': 'serie TV'}.get(contenuto, 'persone' if args == 'persone' else 'titoli')
-    itemlist = [_cerca(item, 'Cerca %s' % nome, contenuto, args)]
     storia = _leggi_storia('persone' if args == 'persone' else contenuto)
+    if not storia:
+        # niente da elencare: la tastiera subito, come la ricerca di S4Me
+        from core import channeltools
+        ultima = channeltools.get_channel_setting('Last_searched', 'search', '') if config.get_setting('last_search') else ''
+        testo = platformtools.dialog_input(ultima)
+        if testo is None:
+            return None
+        channeltools.set_channel_setting('Last_searched', testo, 'search')
+        return search(item.clone(args=args, contentType=contenuto), testo)
+    itemlist = [_cerca(item, 'Nuova ricerca', contenuto, args)]
     for testo in storia:
         itemlist.append(Item(channel=item.channel, title=support.typo(testo, 'bold'), action='peliculas',
                              args='cerca_storico', tipo_ricerca=contenuto, args_ricerca=args, testo=testo,
@@ -539,7 +601,9 @@ def cerca_cancella(item):
     except Exception:
         logger.error('tmdb: cronologia delle ricerche non cancellata')
     platformtools.dialog_notification('TMDb', 'Cronologia cancellata', sound=False)
-    platformtools.itemlist_refresh()
+    # si torna al menu: ricaricata, la cartella ormai vuota aprirebbe subito la tastiera
+    import xbmc
+    xbmc.executebuiltin('Action(ParentDir)')
     return None
 
 
@@ -909,7 +973,7 @@ def seasons(item):
     trama = item.plot or (otmdb.result or {}).get('overview') or ''
     if not trama:  # senza trama in italiano si ripiega sull'inglese, una sola chiamata
         try:
-            url = _tmdb('tv/%s' % id_serie).replace('language=%s' % tmdb.def_lang, 'language=en-US')
+            url = _tmdb('tv/%s' % id_serie, lingua='en-US')
             trama = (tmdb.Tmdb.get_json(url) or {}).get('overview') or ''
         except Exception:
             trama = ''
@@ -930,7 +994,8 @@ def seasons(item):
             titolo_stagione = _rosso(titolo_stagione)
         itemlist.append(item.clone(title=titolo_stagione,
                                    action='episodios', season=n, contentSeason=n, thumbnail=img,
-                                   plot=s.get('overview') or trama, fulltitle=nome, show=nome, folder=True))
+                                   plot=s.get('overview') or trama, fulltitle=nome, show=nome, folder=True,
+                                   videolibrary=False))  # la voce "Aggiungi alla videoteca" e' gia in context
     # come gli altri canali: voce "Aggiungi alla videoteca" in fondo, salva tutte le stagioni tramite episodios
     support.videolibrary(itemlist, item.clone(action='episodios', season=''), function='episodios')
     _senza_durata_a_destra()
@@ -1356,6 +1421,8 @@ def _prossimo_episodio(otmdb, stagione, episodio):
 def _sta_andando(player, nome, stagione, episodio):
     # il video in riproduzione e proprio questo episodio di questa serie? (stagione, episodio e titolo della serie)
     try:
+        if not player.isPlayingVideo():
+            return False
         tag = player.getVideoInfoTag()
         if int(tag.getSeason()) != int(stagione) or int(tag.getEpisode()) != int(episodio):
             return False
@@ -1363,7 +1430,8 @@ def _sta_andando(player, nome, stagione, episodio):
         atteso = _pulisci(nome or '').lower().strip()
         return not serie or not atteso or serie in atteso or atteso in serie
     except Exception:
-        return True  # se Kodi non da i dati, meglio mandare il segnale come prima
+        # se Kodi non da i dati si manda il segnale come prima, ma solo se il video non si e' fermato nel frattempo
+        return player.isPlayingVideo()
 
 
 def _invia_upnext(item):
@@ -1414,11 +1482,13 @@ def _invia_upnext(item):
         else:
             logger.info('tmdb: upnext, riproduzione non partita, segnale non inviato')
             return
-        monitor.waitForAbort(3)
-        if finestra.getProperty('tmdb_upnext') != contrassegno or not _sta_andando(player, nome, stagione, episodio):
-            logger.info('tmdb: upnext, il video in riproduzione non e piu questo, segnale non inviato')
-            return
-        monitor.waitForAbort(3)
+        # il controllo si ripete dopo ogni attesa: il video puo essere fermato anche negli ultimi secondi
+        for _ in range(2):
+            if monitor.waitForAbort(3):
+                return
+            if finestra.getProperty('tmdb_upnext') != contrassegno or not _sta_andando(player, nome, stagione, episodio):
+                logger.info('tmdb: upnext, il video in riproduzione non e piu questo, segnale non inviato')
+                return
         codificato = base64.b64encode(json.dumps(dati).encode('utf-8')).decode('ascii')
         xbmc.executeJSONRPC(json.dumps({'jsonrpc': '2.0', 'id': 1, 'method': 'JSONRPC.NotifyAll',
                                         'params': {'sender': 'plugin.video.s4me.SIGNAL', 'message': 'upnext_data',
@@ -1536,6 +1606,19 @@ def _ricorda_server(elenco):
     threading.Thread(target=rimetti).start()
 
 
+def _voce_download(item, server):
+    # voce per il pulsante Download della finestra dei server. support.download non copia id TMDB, stagione ed episodio,
+    # che qui servono: si clona l'item e si passano i server gia trovati
+    if not config.get_setting('downloadenabled') or item.contentType not in ('movie', 'episode'):
+        return []
+    titolo = config.get_localized_string(60354 if item.contentType == 'movie' else 60356)
+    if item.contentType == 'episode':
+        titolo += ' - ' + item.title
+    return [item.clone(channel='downloads', from_channel=item.channel, from_action='findvideos', action='save_download',
+                       title=titolo, server='', context=[], per_download=True, thumbnail=support.thumb('downloads'),
+                       downloadItemlist=[v.tourl() for v in server])]
+
+
 def findvideos(item):
     inizio = time.time()
     if item.da_upnext:
@@ -1547,9 +1630,10 @@ def findvideos(item):
             logger.error('tmdb: fakeVideo non riuscito')
     if _prossimamente(item):
         return []
-    if not item.da_upnext and not item.salta_scelta and _al_click(item):
+    if not item.da_upnext and not item.salta_scelta and not item.per_download and _al_click(item):
         return []
-    _avvia_upnext(item)
+    if not item.per_download:
+        _avvia_upnext(item)
     server = _diretti(item)
     # anime: scheda trovata per id (modulo tmdb_anime, lista vuota per gli altri titoli), poi stesso controllo dei server.
     # Si aggiungono dopo i player diretti, che sono in elenco anche quando non hanno il titolo.
@@ -1571,7 +1655,7 @@ def findvideos(item):
             _cerca_altrove(item)
         else:
             platformtools.dialog_notification('TMDb', 'Non disponibile: prova "Cerca negli altri canali" dal menu contestuale')
-    elif len(server) == 1 and not config.get_setting('autoplay') and not item.da_upnext:
+    elif len(server) == 1 and not config.get_setting('autoplay') and not item.da_upnext and not item.per_download:
         # autoplay spento e un solo server: S4Me lo avvia senza mostrare la finestra, quindi si dice da dove parte
         voce = server[0]
         testo = voce.serverName
@@ -1580,10 +1664,11 @@ def findvideos(item):
         if voce.extraInfo:
             testo += ' [%s]' % voce.extraInfo
         platformtools.dialog_notification('TMDb', 'Server: %s' % testo, sound=False)
-    if not server or item.da_upnext:
+    if not server or item.da_upnext or item.per_download:
+        # per_download: il gestore dei download chiede solo i server, senza finestre ne altre voci
         return server
     # come gli altri canali, nell'elenco c'e anche la voce "Aggiungi alla videoteca" (solo per i film)
-    completo = support.videolibrary(list(server), item, function='findvideos')
+    completo = support.videolibrary(list(server), item, function='findvideos') + _voce_download(item, server)
     if len(server) == 1:
         _ricorda_server(completo)
     # un server: S4Me lo avvia subito. Piu server: autoplay di S4Me, oppure la finestra dei server se e spento
