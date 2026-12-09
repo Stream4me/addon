@@ -238,6 +238,75 @@ def unifyEp(ep):
     return ep
 
 
+# Parole che indicano l'edizione di un film nei nomi dei torrent.
+# EX ed EXT solo maiuscole (o "Ext"), per non toccare titoli come "Ex".
+_EDIZIONI = [
+    (r'(?i:extended(?:[ .]+(?:edition|cut|version))?|versione[ .]+estesa|edizione[ .]+estesa)|EXT?|Ext', 'Extended'),
+    (r"(?i:director'?s[ .]+cut)", "Director's Cut"),
+    (r'(?i:uncut)', 'Uncut'),
+    (r'(?i:unrated)', 'Unrated'),
+    (r'(?i:remastered)', 'Remastered'),
+]
+
+
+def sceneTitleEdition(name, parsed):
+    """Titolo da passare a TMDB ed edizione, partendo dal nome del torrent e dal risultato di guessit.
+
+    guessit lascia nel titolo l'edizione quando sta prima dell'anno (EX, Ext, Extended Edition,
+    Versione Estesa) e con il trattino tiene solo la prima parte del titolo.
+    Restituisce (titolo, lista delle edizioni da mostrare).
+    """
+    def lista(valore):
+        if not valore: return []
+        return valore if isinstance(valore, list) else [valore]
+
+    title = parsed.get('title', '') or ''
+    edizioni = [str(e) for e in lista(parsed.get('edition'))]
+
+    def aggiungi(nome):
+        if nome not in edizioni: edizioni.append(nome)
+
+    def edizione_di(testo):
+        for pattern, nome in _EDIZIONI:
+            if re.match(r'^(?:%s)$' % pattern, testo.strip(' .-[]()')):
+                return nome
+        return ''
+
+    # sottotitolo dopo il trattino: guessit lo mette in alternative_title
+    alternativi = []
+    for alt in lista(parsed.get('alternative_title')):
+        nome = edizione_di(str(alt))
+        if nome: aggiungi(nome)
+        else: alternativi.append(str(alt))
+    if alternativi and ':' not in title and len(alternativi[0]) > 3:
+        title = title + ' - ' + alternativi[0]
+
+    # edizione rimasta in fondo al titolo, anche ripetuta (EXTENDED REMASTERED)
+    trovata = True
+    while trovata:
+        trovata = False
+        for pattern, nome in _EDIZIONI:
+            nuovo = re.sub(r'[\s.:\-\[\(]+(?:%s)[\]\)]?$' % pattern, '', title)
+            if nuovo != title and nuovo.strip():
+                title = nuovo
+                aggiungi(nome)
+                trovata = True
+
+    # primo anno di un intervallo rimasto nel titolo (The Hobbit Trilogy 2012-2014)
+    m = re.search(r'[\s.\(]+((?:19|20)\d\d)(?:\s*-\s*(?:19|20)\d\d)?\)?$', title)
+    if m and title[:m.start()].strip() and re.search(r'%s\s*[-,]\s*(?:19|20)\d\d' % m.group(1), name):
+        title = title[:m.start()]
+
+    # edizione scritta altrove nel nome, ad esempio [Versione.Estesa]
+    if not edizioni:
+        for pattern, nome in _EDIZIONI[:2]:
+            if re.search(r'(?:^|[\s.\[\(\-])(?:%s)(?:$|[\s.\]\)\-])' % pattern, name):
+                aggiungi(nome)
+                break
+
+    return title.strip(' .-:'), edizioni
+
+
 def scrapeBlock(item, args, block, patron, headers, action, pagination, debug, typeContentDict, typeActionDict, blacklist, search, pag, function, lang, sceneTitle, group, flags):
     itemlist = []
     if debug:
@@ -381,11 +450,13 @@ def scrapeBlock(item, args, block, patron, headers, action, pagination, debug, t
         # title = episode + (s if episode and title else '') + title
         longtitle = episode + (s if episode and (title or title2) else '') + title + (s if title and title2 else '') + title2
 
+        edizioni = []
         if sceneTitle:
             from lib.guessit import guessit
             try:
                 parsedTitle = guessit(title)
-                title = longtitle = parsedTitle.get('title', '')
+                title, edizioni = sceneTitleEdition(title, parsedTitle)
+                longtitle = title
                 logger.debug('TITOLO',title)
                 if parsedTitle.get('source'):
                     quality = parsedTitle.get('source')
@@ -445,6 +516,7 @@ def scrapeBlock(item, args, block, patron, headers, action, pagination, debug, t
                 logger.error(traceback.format_exc())
 
         longtitle = typo(longtitle, 'bold')
+        if edizioni: longtitle += typo(', '.join(edizioni), '_ [] color std')
         lang1, longtitle = scrapeLang(scraped, lang, longtitle)
         longtitle += typo(quality, '_ [] color std') if quality else ''
         longtitle += typo(scraped['size'], '_ [] color std') if scraped['size'] else ''

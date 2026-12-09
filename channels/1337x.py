@@ -177,7 +177,10 @@ def findvideos(item):
         for url, title, seed, size in items:
             parsedTitle = guessit(title)
 
-            title = support.scrapertools.unescape(parsedTitle.get('title', ''))
+            title, edizioni = support.sceneTitleEdition(title, parsedTitle)
+            title = support.scrapertools.unescape(title)
+            if edizioni:
+                title = '{} [{}]'.format(title, ', '.join(edizioni))
 
             lang = ''
             if parsedTitle.get('language'):
