@@ -2,7 +2,7 @@
     "id": "guardaserieicu",
     "name": "GuardaserieX",
     "language": ["ita", "sub-ita"],
-    "active": true,
+    "active": false,
     "thumbnail": "eurostreaming.png",
     "banner": "eurostreaming.png",
     "categories": ["tvshow"],

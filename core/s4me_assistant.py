@@ -871,6 +871,15 @@ def _resolve_with_app(domain):
             return False
         cookies = [c for c in data.get("cookies", []) if c.get("name")]
         if not any(c["name"] == CF_NAME for c in cookies):
+            html = next((s.get("source") for s in data.get("htmlSources") or [] if s.get("source")), "")
+            if html and not is_protection_detected(html):
+                # l'app ha aperto il sito senza nessuna verifica: la verifica vista da Kodi riguarda solo
+                # un indirizzo (es. la vecchia ricerca di GuardaserieX), non il sito. Inutile riaprire
+                # l'app o chiedere un clic: per un po' non la si richiama per questo dominio
+                logger.info("S4Me: app, %s si apre senza verifica (titolo: %s): nessun cookie da prendere"
+                            % (domain, data.get("title", "")))
+                remember_no_challenge(domain)
+                return False
             logger.error("S4Me: app, challenge non risolta per %s (titolo: %s)" % (domain, data.get("title", "")))
             # Forse la verifica chiede un clic: si apre l'app e si riprova una volta
             # (non in ricerca globale: si va avanti con gli altri canali)
@@ -1240,6 +1249,12 @@ def ensure_domain_ready(domain, stale_before=0):
             # Carica i cookie del fallback
             load_domain_cookies(effective, force=True)
             return True
+
+        # L'app ha appena aperto questo sito senza trovare verifiche: richiamarla non serve
+        if had_no_challenge(domain) or (effective != domain and had_no_challenge(effective)):
+            logger.info("S4Me: %s si apriva senza verifica nell'app meno di %d minuti fa: app non richiamata"
+                        % (domain, NO_CHALLENGE_MINUTES))
+            return False
 
         # In ricerca globale un sito con verifica non completata da poco si salta: senza questo
         # ogni nuova richiesta allo stesso sito faceva ripartire tutta l'attesa
@@ -1965,8 +1980,13 @@ def clear_all_cookies(all_sites=False):
         msg = "Eliminati %d cookie S4Me" % removed if removed else "Nessun cookie S4Me da eliminare"
         if is_enabled() and get_cf_method() != "flaresolverr":
             msg += "; app non raggiungibile"
-    # le pagine scaricate dall'app ripartono da zero insieme ai cookie
+    # le pagine scaricate dall'app e i siti senza verifica ripartono da zero insieme ai cookie
     _save_app_pages({})
+    try:
+        if os.path.isfile(_no_challenge_file()):
+            os.remove(_no_challenge_file())
+    except Exception:
+        pass
     logger.info("S4Me: %s" % msg)
     return removed, msg
 
@@ -2033,6 +2053,45 @@ def remember_app_pages(domain):
                     % (_bare(domain), APP_PAGES_HOURS))
     data[_bare(domain)] = now
     _save_app_pages(data)
+
+
+# Siti che l'app ha aperto senza nessuna verifica, mentre Kodi ne aveva vista una su un singolo indirizzo:
+# per questo tempo non si richiama l'app per quel dominio (salvato su disco: ogni azione di Kodi e' un processo nuovo)
+NO_CHALLENGE_MINUTES = 60
+
+
+def _no_challenge_file():
+    return os.path.join(config.get_data_path(), "cookies", "senza_verifica.json")
+
+
+def _load_no_challenge():
+    import json
+    try:
+        with open(_no_challenge_file(), "r") as f:
+            data = json.load(f)
+        now = time.time()
+        return dict((d, t) for d, t in data.items() if now - t < NO_CHALLENGE_MINUTES * 60) \
+            if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def had_no_challenge(domain):
+    return _bare(domain) in _load_no_challenge()
+
+
+def remember_no_challenge(domain):
+    import json
+    data = _load_no_challenge()
+    data[_bare(domain)] = time.time()
+    try:
+        path = _no_challenge_file()
+        if not os.path.isdir(os.path.dirname(path)):
+            os.makedirs(os.path.dirname(path))
+        with open(path, "w") as f:
+            json.dump(data, f)
+    except Exception as e:
+        logger.info("S4Me: elenco siti senza verifica non salvato: %s" % e)
 
 
 def fetch_page_with_app(url):
