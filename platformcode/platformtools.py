@@ -817,7 +817,8 @@ def set_context_commands(item, item_url, parent_item, **kwargs):
         if config.get_setting('trakt_sync') and item.channel not in ['videolibrary', 'downloads'] \
                 and item.infoLabels['tmdb_id'] and not item.nextPage \
                 and ((item.contentType in ['movie', 'episode'] and item.action in ['findvideos', 'avvia'])
-                     or (item.contentType in ['tvshow', 'season'] and item.action in ['seasons', 'get_seasons', 'episodios'])):
+                     or (item.contentType in ['tvshow', 'season'] and item.action in ['seasons', 'get_seasons', 'episodios'])
+                     or (item.channel == 'filmontv' and item.action == 'click' and item.contentType in ['movie', 'tvshow'])):
             context_commands.append(('Opzioni Trakt S4Me', "RunPlugin(%s?%s&%s)" % (sys.argv[0], item_url, 'channel=trakt_tools&action=opzioni_trakt')))
         if item.contentType in ['movie', 'episode'] and config.get_setting('autoplay'):
             context_commands.append((config.get_localized_string(70192), "RunPlugin(%s?%s&%s)" % (sys.argv[0], item_url, 'disableAutoplay=true')))
