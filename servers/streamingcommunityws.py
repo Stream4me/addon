@@ -6,6 +6,10 @@ if sys.version_info[0] >= 3: PY3 = True
 from six.moves import urllib
 
 import ast
+import re
+import select
+import threading
+import time
 import xbmc
 
 from core import httptools, support, filetools
@@ -96,6 +100,401 @@ def get_video_url(page_url, premium=False, user="", password="", video_password=
         split_url.scheme, split_url.netloc, split_url.path,
         urllib.parse.urlencode(masterPlaylistParams))
 
+    # se il proxy non parte si usa l'indirizzo diretto
+    url = _avvia_proxy(url) or url
+
     video_urls = [['hls [{}]'.format('FullHD' if canPlayFHD == 'true' else 'HD'), url]]
 
     return video_urls
+
+
+# ------------------------------------------------------------------------------------------------ proxy locale
+# Ogni video sta su una sola macchina del sito e alcune perdono pacchetti: un pezzo resta appeso 20-40 secondi e
+# Kodi, che chiede i pezzi uno alla volta, si ferma. Il proxy riscrive le playlist perche' Kodi chieda tutto a lui,
+# prepara in anticipo i pezzi successivi e chiede di nuovo quelli che non ricevono piu' dati.
+
+AVANTI = 25                  # pezzi preparati oltre quello in visione, per ciascuna playlist (video, audio)
+PARALLELI = 8                # pezzi scaricati insieme
+RIPETI = 4                   # secondi senza ricevere dati dopo i quali un pezzo si chiede di nuovo
+COPIE = 3                    # richieste dello stesso pezzo aperte insieme, al massimo
+TENTATIVI = 8                # richieste dello stesso pezzo in tutto
+MEMORIA = 48 * 1024 * 1024   # byte di video pronti, al massimo, per ciascuna playlist
+CACHE_PLAYLIST = 20          # secondi: una playlist piu' recente si serve senza rete
+ATTESA_AVVIO = 300           # secondi concessi a Kodi per la prima richiesta (ripresa, scelta del server)
+INATTIVO = 30                # secondi senza richieste dopo i quali si guarda se il video va ancora
+
+_proxy = {'server': None, 'finestra': None}
+
+
+class _Flusso(object):
+    """Quello che serve a un video: playlist, pezzi pronti e scaricamenti in corso."""
+
+    def __init__(self, url):
+        import requests
+        from requests.adapters import HTTPAdapter
+        self.sessione = requests.Session()
+        self.sessione.headers['User-Agent'] = httptools.get_user_agent()
+        self.sessione.mount('https://', HTTPAdapter(pool_connections=4, pool_maxsize=PARALLELI * COPIE + 4))
+        self.lock = threading.Lock()
+        self.segnale = threading.Condition(self.lock)
+        self.playlist = [url]        # /p/<indice>.m3u8
+        self.chiavi = []             # /k/<indice>
+        self.pezzi = {}              # indice della playlist -> indirizzi dei pezzi
+        self.playlist_pronte = {}    # indice -> (istante, playlist riscritta)
+        self.cache = {}              # (playlist, pezzo) -> dati
+        self.in_corso = {}           # (playlist, pezzo) -> Event
+        self.coda = []
+        self.posizione = {}          # playlist -> ultimo pezzo chiesto da Kodi
+        self.ultima = time.time()
+        self.richieste = self.pronti = self.attesi = self.ripetuti = 0
+        self.chiuso = False
+        for _ in range(PARALLELI):
+            _thread(self._lavora)
+
+    # ------------------------------------------------------------------ rete
+    def scarica(self, url, serve=None):
+        """Tiene la prima richiesta che finisce. Si ripete solo se non arrivano piu' dati: con una linea lenta ma
+        buona le richieste doppie farebbero solo danno. serve: dice se il pezzo serve ancora dopo un salto."""
+        esito = {'dati': None, 'errore': None, 'aperte': 0, 'ultimo': time.time()}
+        cambio = threading.Condition()
+
+        def abbandona():
+            return self.chiuso or esito['dati'] is not None or (serve is not None and not serve())
+
+        def richiesta():
+            dati, errore = None, None
+            try:
+                r = self.sessione.get(url, timeout=(6, 10), stream=True)
+                try:
+                    if r.status_code != 200:
+                        raise IOError('HTTP %d' % r.status_code)
+                    parti = []
+                    for parte in r.iter_content(32768):
+                        parti.append(parte)
+                        esito['ultimo'] = time.time()
+                        if abbandona():
+                            raise IOError('non serve piu')
+                    dati = b''.join(parti)
+                    attesi = r.headers.get('Content-Length')
+                    if attesi and not r.headers.get('Content-Encoding') and len(dati) != int(attesi):
+                        raise IOError('pezzo incompleto')
+                finally:
+                    r.close()
+            except Exception as e:
+                errore = str(e)[:120] or 'errore'
+            with cambio:
+                esito['aperte'] -= 1
+                if errore:
+                    esito['errore'] = errore
+                elif esito['dati'] is None:
+                    esito['dati'] = dati
+                cambio.notify_all()
+
+        fatte = 0
+        limite = time.time() + 60
+        with cambio:
+            while not abbandona() and time.time() < limite:
+                if esito['errore'] in ('HTTP 403', 'HTTP 404', 'HTTP 410') or (fatte >= TENTATIVI and not esito['aperte']):
+                    break
+                if esito['aperte'] < COPIE and fatte < TENTATIVI:
+                    fatte += 1
+                    esito['aperte'] += 1
+                    _thread(richiesta)
+                esito['ultimo'] = time.time()
+                aperte = esito['aperte']
+                while not abbandona() and esito['aperte'] >= aperte and time.time() < limite \
+                        and time.time() - esito['ultimo'] < RIPETI:
+                    cambio.wait(0.5)
+                if not abbandona() and esito['aperte'] < aperte:
+                    cambio.wait(0.3)     # richiesta fallita: breve pausa prima della prossima
+        self.ripetuti += max(0, fatte - 1)
+        if esito['dati'] is None:
+            raise IOError(esito['errore'] or 'nessuna risposta')
+        return esito['dati']
+
+    # ------------------------------------------------------- scarico anticipato
+    def _serve(self, chiave):
+        posizione = self.posizione.get(chiave[0])
+        return posizione is not None and posizione <= chiave[1] <= posizione + AVANTI
+
+    def _lavora(self):
+        while True:
+            with self.lock:
+                while not self.coda and not self.chiuso:
+                    self.segnale.wait(5)
+                if self.chiuso:
+                    return
+                # prima i pezzi piu' vicini a quello in visione, video e audio insieme
+                self.coda.sort(key=lambda c: c[1] - self.posizione.get(c[0], 0))
+                chiave = self.coda.pop(0)
+                if chiave in self.cache or chiave in self.in_corso or not self._serve(chiave):
+                    continue
+                evento = self.in_corso[chiave] = threading.Event()
+                url = self.pezzi[chiave[0]][chiave[1]]
+            dati = None
+            try:
+                dati = self.scarica(url, lambda c=chiave: self._serve(c))
+            except Exception as e:
+                logger.debug('StreamingCommunityWS: pezzo {} non scaricato: {}'.format(chiave, e))
+            self._consegna(chiave, dati, evento)
+
+    def _consegna(self, chiave, dati, evento):
+        with self.lock:
+            if dati is not None and not self.chiuso:
+                self.cache[chiave] = dati
+            self.in_corso.pop(chiave, None)
+        evento.set()
+
+    def _prenota(self, pid, n):
+        """Kodi ha chiesto il pezzo n: toglie quelli che non servono piu' e mette in coda i successivi."""
+        self.posizione[pid] = n
+        for chiave in list(self.cache):
+            if chiave[0] == pid and not n - 1 <= chiave[1] <= n + AVANTI:
+                del self.cache[chiave]
+        self.coda = [c for c in self.coda if self._serve(c)]
+        avanti = AVANTI
+        pesi = [len(d) for c, d in self.cache.items() if c[0] == pid]
+        if pesi:
+            # video ad alta qualita: meno pezzi pronti, per non riempire la memoria dei dispositivi piccoli
+            avanti = min(avanti, max(6, MEMORIA * len(pesi) // max(1, sum(pesi))))
+        for i in range(n + 1, min(n + avanti + 1, len(self.pezzi[pid]))):
+            c = (pid, i)
+            if c not in self.cache and c not in self.in_corso and c not in self.coda:
+                self.coda.append(c)
+        self.segnale.notify_all()
+
+    def pezzo(self, pid, n):
+        chiave = (pid, n)
+        with self.lock:
+            url = self.pezzi[pid][n]
+            self._prenota(pid, n)
+            dati = self.cache.get(chiave)
+            evento = self.in_corso.get(chiave)
+            mio = dati is None and evento is None
+            if mio:
+                # inizio o salto nel video: lo scarica questa richiesta, subito
+                evento = self.in_corso[chiave] = threading.Event()
+        if dati is not None:
+            self.pronti += 1
+            return dati
+        self.attesi += 1
+        if mio:
+            try:
+                dati = self.scarica(url)
+            finally:
+                self._consegna(chiave, dati, evento)
+            return dati
+        evento.wait(60)
+        with self.lock:
+            dati = self.cache.get(chiave)
+        return dati if dati is not None else self.scarica(url)
+
+    # ------------------------------------------------------------- playlist
+    def leggi_playlist(self, indice, solo_verifica):
+        pronta = self.playlist_pronte.get(indice)
+        if pronta and (solo_verifica or time.time() - pronta[0] < CACHE_PLAYLIST):
+            return pronta[1]
+        url = self.playlist[indice]
+        testo = self._riscrivi(self.scarica(url).decode('utf-8', 'replace'), url, indice)
+        self.playlist_pronte[indice] = (time.time(), testo)
+        return testo
+
+    def _riscrivi(self, testo, url, indice):
+        """Ogni indirizzo della playlist diventa una richiesta al proxy."""
+        righe, pezzi = [], []
+        for riga in testo.splitlines():
+            riga = riga.strip()
+            if not riga:
+                continue
+            if riga.startswith('#'):
+                elenco, modello = (self.chiavi, '/k/%d') if riga.startswith('#EXT-X-KEY') else (self.playlist, '/p/%d.m3u8')
+                riga = re.sub(r'URI="([^"]+)"', lambda m: 'URI="%s"' % (
+                    modello % self._registra(elenco, urllib.parse.urljoin(url, m.group(1)))), riga)
+            elif righe and righe[-1].startswith('#EXT-X-STREAM-INF'):
+                riga = '/p/%d.m3u8' % self._registra(self.playlist, urllib.parse.urljoin(url, riga))
+            else:
+                pezzi.append(urllib.parse.urljoin(url, riga))
+                riga = '/s/%d/%d.ts' % (indice, len(pezzi) - 1)
+            righe.append(riga)
+        if pezzi:
+            with self.lock:
+                self.pezzi[indice] = pezzi
+        return ('\n'.join(righe) + '\n').encode('utf-8')
+
+    def _registra(self, elenco, url):
+        with self.lock:
+            if url not in elenco:
+                elenco.append(url)
+            return elenco.index(url)
+
+    def chiudi(self):
+        with self.lock:
+            self.chiuso = True
+            self.coda = []
+            self.cache.clear()
+            self.segnale.notify_all()
+        self.sessione.close()
+
+
+def _thread(funzione, *args):
+    t = threading.Thread(target=funzione, args=args)
+    t.daemon = True
+    t.start()
+
+
+def _apri_server(flusso):
+    from six.moves import BaseHTTPServer, socketserver
+
+    class Server(socketserver.ThreadingMixIn, BaseHTTPServer.HTTPServer):
+        daemon_threads = True
+
+        def handle_error(self, request, client_address):
+            pass
+
+    class Gestore(BaseHTTPServer.BaseHTTPRequestHandler):
+        protocol_version = 'HTTP/1.1'
+        timeout = 60
+
+        def handle_one_request(self):
+            # Kodi tiene aperti i collegamenti anche dopo lo stop: si guarda ogni secondo se il proxy e' stato chiuso,
+            # altrimenti questo thread resterebbe in attesa e Kodi non riuscirebbe a chiudersi
+            fine = time.time() + self.timeout
+            while not select.select([self.connection], [], [], 1)[0]:
+                if flusso.chiuso or time.time() > fine:
+                    self.close_connection = True
+                    return
+            BaseHTTPServer.BaseHTTPRequestHandler.handle_one_request(self)
+
+        def do_GET(self):
+            flusso.ultima = time.time()
+            flusso.richieste += 1
+            parti = re.findall(r'\w+', self.path)
+            try:
+                if parti[0] == 's':
+                    tipo, corpo = 'video/mp2t', flusso.pezzo(int(parti[1]), int(parti[2]))
+                elif parti[0] == 'p':
+                    tipo = 'application/vnd.apple.mpegurl'
+                    corpo = flusso.leggi_playlist(int(parti[1]), self.command == 'HEAD')
+                else:
+                    tipo, corpo = 'application/octet-stream', flusso.scarica(flusso.chiavi[int(parti[1])])
+            except Exception as e:
+                if not flusso.chiuso:
+                    logger.error('StreamingCommunityWS: proxy, {} -> {}'.format(self.path, e))
+                return self.send_error(502)
+            self.send_response(200)
+            self.send_header('Content-Type', tipo)
+            self.send_header('Content-Length', str(len(corpo)))
+            self.end_headers()
+            if self.command != 'HEAD':
+                self.wfile.write(corpo)
+
+        do_HEAD = do_GET
+
+        def log_message(self, *args):
+            pass
+
+    return Server(('127.0.0.1', 0), Gestore)
+
+
+def _servi(server):
+    try:
+        server.serve_forever()
+    except Exception:
+        pass  # porta chiusa da _ferma_proxy
+
+
+def _custode(server, flusso):
+    """Chiude il proxy appena il video finisce."""
+    class Avvisi(xbmc.Player):
+        partito = finito = False
+
+        def onPlayBackStarted(self):
+            self.partito = True
+
+        def onPlayBackStopped(self):
+            # prima della partenza e' l'avviso del video precedente
+            self.finito = self.partito
+
+        onPlayBackEnded = onPlayBackError = onPlayBackStopped
+
+    avvisi = Avvisi()       # gli avvisi di Kodi arrivano al thread che lo crea, durante xbmc.sleep
+    monitor = xbmc.Monitor()
+    inizio = time.time()
+    while _proxy['server'] is server and not monitor.abortRequested():
+        xbmc.sleep(200)
+        if not flusso.richieste:
+            if time.time() - inizio > ATTESA_AVVIO:
+                break
+        elif avvisi.finito:
+            break
+        elif time.time() - flusso.ultima > INATTIVO:
+            # in pausa Kodi non chiede nulla ma il video e' ancora aperto
+            if not avvisi.isPlaying():
+                break
+            flusso.ultima = time.time()
+    _ferma_proxy(server)
+
+
+def _ferma_proxy(server=None):
+    server = server or _proxy['server']
+    if server is None:
+        return
+    if _proxy['server'] is server:
+        _proxy['server'] = None
+    flusso = server.flusso
+    if flusso.chiuso:
+        return
+    flusso.chiudi()
+    # la porta si chiude subito: dopo lo stop Kodi interroga ancora l'indirizzo del video, e senza una risposta o un
+    # rifiuto aspetterebbe 20 secondi
+    try:
+        server.socket.close()
+    except Exception:
+        pass
+    _thread(server.shutdown)
+    logger.info('StreamingCommunityWS: proxy chiuso (pezzi pronti {}, con attesa {}, richieste ripetute {})'.format(
+        flusso.pronti, flusso.attesi, flusso.ripetuti))
+
+
+def _per_un_download():
+    """I download usano l'indirizzo diretto, e non devono chiudere il proxy del video in visione."""
+    frame = sys._getframe()
+    while frame:
+        if frame.f_globals.get('__name__') == 'specials.downloads':
+            return True
+        frame = frame.f_back
+    return False
+
+
+def _aggancia_finestra():
+    """La finestra dei server che si riapre dopo lo stop trova il proxy gia' chiuso."""
+    if _proxy['finestra']:
+        return
+    from platformcode import platformtools
+    _proxy['finestra'] = platformtools.serverWindow
+
+    def serverWindow(*args, **kwargs):
+        _ferma_proxy()
+        return _proxy['finestra'](*args, **kwargs)
+
+    platformtools.serverWindow = serverWindow
+
+
+def _avvia_proxy(url):
+    """Ritorna l'indirizzo locale da dare a Kodi, oppure None."""
+    if not PY3 or _per_un_download():
+        return None
+    try:
+        _ferma_proxy()
+        _aggancia_finestra()
+        flusso = _Flusso(url)
+        server = _apri_server(flusso)
+        server.flusso = flusso
+        _proxy['server'] = server
+        _thread(_servi, server)
+        _thread(_custode, server, flusso)
+        logger.info('StreamingCommunityWS: proxy sulla porta {}'.format(server.server_address[1]))
+        return 'http://127.0.0.1:{}/p/0.m3u8'.format(server.server_address[1])
+    except Exception as e:
+        logger.error('StreamingCommunityWS: proxy non avviato - {}'.format(e))
+        return None
