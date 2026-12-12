@@ -176,7 +176,7 @@ def _chiudi(srv):
         _PROXY['port'] = 0
         _CACHE.clear()
         _azzera_anticipo()
-    # porta chiusa subito (spiegazione in core/hls_anticipo.chiudi_porta)
+    # da qui in poi rifiuto immediato a ogni richiesta, e poco dopo la porta si chiude (vedi core/hls_anticipo)
     from core.hls_anticipo import chiudi_porta
     chiudi_porta(srv)
 
@@ -184,16 +184,10 @@ def _chiudi(srv):
         if stop:
             codice = _send_heartbeat(0, payload=stop, timeout=5)
             logger.info('vidxgo stop inviato al sito (%s)' % codice)
-        try:
-            srv.shutdown()
-            srv.server_close()
-        except Exception:
-            pass
 
-    t = threading.Thread(target=giu, daemon=True)
     if stop:
-        _STOP['thread'] = t
-    t.start()
+        _STOP['thread'] = threading.Thread(target=giu, daemon=True)
+        _STOP['thread'].start()
 
 
 _HOOK = {'fatto': False}

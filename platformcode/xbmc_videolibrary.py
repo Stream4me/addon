@@ -29,6 +29,7 @@ def mark_auto_as_watched(item):
         def __init__(self):
             xbmc.Player.__init__(self)
             self.arrivata = False
+            self.errore = False
 
         def onPlayBackStopped(self):
             self.arrivata = True
@@ -37,11 +38,22 @@ def mark_auto_as_watched(item):
             self.arrivata = True
 
         def onPlayBackError(self):
-            self.arrivata = True
+            self.arrivata = self.errore = True
+
+    class Chiusura(xbmc.Monitor):
+        # L'avviso di stop arriva quando Kodi inizia a chiudere il video, Player.OnStop quando ha finito. Una finestra
+        # aperta nel mezzo aspetta Kodi tenendo fermo tutto il Python, mentre Kodi aspetta il proxy: 20-40 secondi
+        # di blocco, anche 3 minuti se lo stop arriva dopo un salto nel video
+        finita = False
+
+        def onNotification(self, sender, method, data):
+            if method == 'Player.OnStop':
+                self.finita = True
 
     def mark_as_watched_subThread(item):
         logger.debug()
         fine = Fine()       # creato qui: gli avvisi arrivano al thread che lo crea
+        chiusura = Chiusura()
 
         def in_riproduzione():
             return not fine.arrivata and platformtools.is_playing()
@@ -52,6 +64,8 @@ def mark_auto_as_watched(item):
         time_limit = time.time() + 10
         while not in_riproduzione() and time.time() < time_limit:
             time.sleep(1)
+        partito = in_riproduzione()
+        chiusura.finita = False     # un avviso arrivato prima riguarda il video precedente
 
         marked = False
         sync = False
@@ -126,6 +140,12 @@ def mark_auto_as_watched(item):
 
         while in_riproduzione():
             xbmc.sleep(300)
+
+        # un video che non si apre puo' non mandare Player.OnStop: attesa breve
+        fermato = time.time()
+        while partito and not chiusura.finita and time.time() - fermato < (3 if fine.errore else 30) \
+                and not chiusura.abortRequested():
+            xbmc.sleep(100)
 
         if (marked and total_time < 20) or not marked:
             # un video non partito, o fermato nei primi secondi, non deve cancellare il punto gia salvato

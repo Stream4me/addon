@@ -8,6 +8,7 @@
 
 import re
 import select
+import socket
 import threading
 import time
 import traceback
@@ -19,8 +20,10 @@ AVANTI = 10                 # pezzi preparati oltre quello richiesto, per ciascu
 PARALLELI = 6               # scaricamenti contemporanei verso il server
 TIMEOUT = (10, 30)          # connessione, lettura
 ATTESA_AVVIO = 300          # secondi concessi a Kodi per la prima richiesta (scelta del server, ripresa)
-INATTIVO = 30               # secondi senza richieste dopo i quali si chiede a Kodi se il video va ancora
-POLL = 2
+INATTIVO = 30               # secondi senza richieste dopo i quali un video mai partito si considera abbandonato
+PAUSA = 600                 # lo stesso per un video partito: in pausa il player non chiede nulla
+CONGEDO = 60                # secondi al massimo, dopo lo stop, in cui si risponde ancora a Kodi con un rifiuto
+SILENZIO = 5                # dopo lo stop la porta si chiude quando Kodi non chiede nulla da questi secondi
 CACHE_PLAYLIST = 20         # secondi: una playlist piu' recente si serve senza rete
 
 _STATO = {'server': None}
@@ -205,13 +208,28 @@ class _Flusso(object):
 class AttesaRichieste(object):
     """Da unire al gestore di un server locale. Kodi tiene aperti i collegamenti anche dopo lo stop: l'attesa della
     richiesta successiva guarda ogni secondo se il server e' stato chiuso, altrimenti il thread resterebbe fermo
-    fino al timeout e Kodi non riuscirebbe a chiudersi. Su Windows chiudere il socket da fuori non lo sveglia."""
+    fino al timeout e Kodi non riuscirebbe a chiudersi. Su Windows chiudere il socket da fuori non lo sveglia.
+    I collegamenti aperti restano segnati nel server, cosi' chiudi_porta puo' interromperli."""
+    def setup(self):
+        super(AttesaRichieste, self).setup()
+        self.server.__dict__.setdefault('collegamenti', set()).add(self.connection)
+
+    def finish(self):
+        self.server.collegamenti.discard(self.connection)
+        super(AttesaRichieste, self).finish()
+
     def handle_one_request(self):
         fine = time.time() + self.timeout
         while not select.select([self.connection], [], [], 1)[0]:
-            if self.server.socket.fileno() == -1 or time.time() > fine:
+            if getattr(self.server, 'finito', False) or time.time() > fine:
                 self.close_connection = True
                 return
+        if getattr(self.server, 'finito', False):
+            self.close_connection = True
+            self.server.ultima = time.time()
+            if self.connection.recv(65536):
+                self.connection.sendall(b'HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
+            return
         super(AttesaRichieste, self).handle_one_request()
 
 
@@ -290,31 +308,39 @@ def _apri(flusso):
 
 
 def _custode(srv, flusso):
-    """Chiude il proxy quando Kodi non lo usa piu'. A Kodi si chiede solo dopo un po' senza richieste
-    (in pausa il player non chiede nulla ma il video e' ancora aperto)."""
-    player = monitor = None
-    try:
-        import xbmc
-        player = xbmc.Player()
-        monitor = xbmc.Monitor()
-    except Exception:
-        pass
+    """Chiude il proxy appena il video finisce. Lo dicono gli avvisi di Kodi: chiedere al player mentre Kodi sta
+    chiudendo il video terrebbe fermi tutti gli script Python."""
+    import xbmc
+
+    class Avvisi(xbmc.Player):
+        partito = finito = False
+
+        def onPlayBackStarted(self):
+            self.partito = True
+
+        def onPlayBackStopped(self):
+            # prima della partenza e' l'avviso del video precedente
+            self.finito = self.partito
+
+        onPlayBackEnded = onPlayBackError = onPlayBackStopped
+
+    avvisi = Avvisi()       # gli avvisi arrivano al thread che lo crea, durante xbmc.sleep
+    monitor = xbmc.Monitor()
     inizio = time.time()
-    while _STATO['server'] is srv:
-        time.sleep(POLL)
-        if _STATO['server'] is not srv or (monitor and monitor.abortRequested()):
+    while _STATO['server'] is srv and not monitor.abortRequested():
+        xbmc.sleep(200)
+        if avvisi.finito:
             break
         if not flusso.richieste:
             if time.time() - inizio > ATTESA_AVVIO:
                 break
-            continue
-        if time.time() - flusso.ultima < INATTIVO:
-            continue
-        try:
-            if player is None or not player.isPlaying():
+        elif time.time() - flusso.ultima > (PAUSA if avvisi.partito else INATTIVO):
+            try:
+                if not avvisi.isPlaying():
+                    break
+            except Exception:
                 break
-        except Exception:
-            break
+            flusso.ultima = time.time()
     ferma(srv)
 
 
@@ -330,28 +356,36 @@ def ferma(srv=None):
         logger.info('hls_anticipo: proxy chiuso (pezzi pronti %d, con attesa %d)' % (flusso.pronti, flusso.attesi))
     chiudi_porta(srv)
 
-    def giu():
+
+def chiudi_porta(srv):
+    """Dopo lo stop Kodi puo' avere ancora richieste aperte e ne fa di nuove: controlla l'indirizzo del video, e se lo
+    stop arriva dopo un salto riprova il pezzo fino a 6 volte. Ogni attesa senza risposta dura 20-30 secondi, e anche
+    una porta gia' chiusa fa aspettare. Quindi si interrompono i collegamenti aperti e per un po' si risponde
+    subito 404 a tutto; poi la porta si chiude davvero, presto: finche' e' aperta Kodi non riesce a uscire."""
+    srv.ultima = time.time()
+    srv.finito = True
+    for collegamento in list(getattr(srv, 'collegamenti', ())):
         try:
+            collegamento.shutdown(socket.SHUT_RDWR)
+        except Exception:
+            pass
+
+    def saluta():
+        try:
+            import xbmc
+            monitor = xbmc.Monitor()
+            fine = time.time() + CONGEDO
+            while time.time() < min(fine, srv.ultima + SILENZIO) and not monitor.abortRequested():
+                time.sleep(0.5)
             srv.shutdown()
             srv.server_close()
         except Exception:
             pass
-    threading.Thread(target=giu, daemon=True).start()
-
-
-def chiudi_porta(srv):
-    """Chiude subito la porta in ascolto, senza aspettare shutdown. Dopo lo stop Kodi interroga ancora
-    l'indirizzo del video, e intanto S4Me apre la finestra dei server: in quei secondi il Python di Kodi
-    puo' restare fermo, e una porta ancora aperta ma senza risposta fa aspettare Kodi 20 secondi per tentativo.
-    Con la porta chiusa Kodi riceve subito il rifiuto e prosegue."""
-    try:
-        srv.socket.close()
-    except Exception:
-        pass
+    threading.Thread(target=saluta, daemon=True).start()
 
 
 def servi(srv):
-    """serve_forever che termina in silenzio quando la porta viene chiusa da chiudi_porta."""
+    """serve_forever che termina in silenzio."""
     try:
         srv.serve_forever()
     except Exception:
