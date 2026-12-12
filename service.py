@@ -491,12 +491,13 @@ if __name__ == "__main__":
     # Test if all the required directories are created
     config.verify_directories_created()
 
-    # impostazione nascosta: la riga di FlareSolverr nelle impostazioni si vede solo su Windows
+    # impostazione nascosta: la cartella di FlareSolverr nelle impostazioni si vede solo dove si puo scaricare
     try:
-        is_windows = bool(xbmc.getCondVisibility("system.platform.windows"))
-        if bool(config.get_setting("s4me_platform_windows")) != is_windows:
-            config.set_setting("s4me_platform_windows", is_windows)
-        if is_windows and not config.get_setting("s4me_flaresolverr_dir"):
+        from core import flaresolverr_pc
+        here = flaresolverr_pc.uses_folder()
+        if bool(config.get_setting("s4me_flaresolverr_here")) != here:
+            config.set_setting("s4me_flaresolverr_here", here)
+        if here and not config.get_setting("s4me_flaresolverr_dir"):
             # cartella predefinita: cosi il percorso si vede nella riga delle impostazioni
             config.set_setting("s4me_flaresolverr_dir", config.get_data_path().rstrip("\\/"))
     except Exception:

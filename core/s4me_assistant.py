@@ -714,9 +714,9 @@ def get_cf_method():
         return "flaresolverr"
     if value in ("Automatico", 2, "2"):
         return "auto"
-    # PC Windows con l'indirizzo predefinito (127.0.0.1): l'app c'e solo con un emulatore Android.
+    # PC (Windows, Linux, Mac) con l'indirizzo predefinito (127.0.0.1): l'app c'e solo con un emulatore Android.
     # Se risponde si usa, altrimenti FlareSolverr. Con l'indirizzo di un telefono si usa sempre l'app.
-    if is_local() and _is_windows() and not _local_app_open():
+    if is_local() and _flaresolverr_here() and not _local_app_open():
         return "flaresolverr"
     return "app"
 
@@ -746,7 +746,7 @@ def needs_flaresolverr():
     method = get_cf_method()
     if method != "auto":
         return method == "flaresolverr"
-    if not _is_windows():
+    if not _flaresolverr_here():
         return False
     return not (_local_app_open() if is_local() else _raw_test_connection()[0])
 
@@ -1627,10 +1627,11 @@ def _notify(msg):
         pass
 
 
-def _is_windows():
+def _flaresolverr_here():
+    """True se FlareSolverr puo girare su questo stesso dispositivo (vedi core/flaresolverr_pc.py)."""
     try:
-        import xbmc
-        return xbmc.getCondVisibility("system.platform.windows")
+        from core import flaresolverr_pc
+        return flaresolverr_pc.kind() is not None
     except Exception:
         return False
 

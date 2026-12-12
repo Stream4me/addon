@@ -1,7 +1,11 @@
 # -*- coding: utf-8 -*-
 # --------------------------------------------------------------------------------
-# FlareSolverr su PC Windows: download (solo la prima volta) e avvio automatico
+# FlareSolverr sullo stesso PC di Kodi: download (solo la prima volta) e avvio automatico
 # --------------------------------------------------------------------------------
+# Programma pronto (solo a 64 bit x86, non ne esistono altri): Windows e Linux. Su Linux serve anche Xvfb.
+# Immagine Docker ufficiale (x86, x64, ARM): Linux su Raspberry e simili, e macOS, se Docker e installato.
+# Android, Fire Stick e gli altri usano S4Me Assistant o un FlareSolverr su un altro computer.
+#
 # Vale solo quando Kodi e FlareSolverr stanno sullo stesso PC. Con un indirizzo di
 # un altro computer (macchina virtuale, NAS) qui non si fa nulla.
 
@@ -9,6 +13,9 @@ import json
 import os
 import platform
 import shutil
+import subprocess
+import sys
+import tarfile
 import threading
 import time
 import zipfile
@@ -26,10 +33,15 @@ except ImportError:
     from urlparse import urlparse
 
 TITLE = "FlareSolverr"
-ASSET = "flaresolverr_windows_x64.zip"
+WINDOWS, LINUX, DOCKER = "windows", "linux", "docker"
+ASSETS = {WINDOWS: "flaresolverr_windows_x64.zip", LINUX: "flaresolverr_linux_x64.tar.gz"}
+DOCKER_IMAGE = "ghcr.io/flaresolverr/flaresolverr:latest"
+DOCKER_NAME = "flaresolverr"
 API_LATEST = "https://api.github.com/repos/FlareSolverr/FlareSolverr/releases/latest"
-DIRECT_URL = "https://github.com/FlareSolverr/FlareSolverr/releases/latest/download/" + ASSET
-SIZE_TEXT = "circa 400 MB da scaricare, 850 MB sul disco"
+DIRECT_URL = "https://github.com/FlareSolverr/FlareSolverr/releases/latest/download/"
+SIZES = {WINDOWS: "circa 400 MB da scaricare, 850 MB sul disco", LINUX: "circa 250 MB da scaricare, 750 MB sul disco",
+         DOCKER: "immagine Docker ufficiale, alcune centinaia di MB"}
+NO_XVFB = "Su Linux FlareSolverr ha bisogno di Xvfb.\nInstallalo e riprova (per esempio: sudo apt install xvfb)."
 START_TIMEOUT = 90
 # proprieta della finestra Home: durano fino alla chiusura di Kodi, anche tra una ricerca e l'altra
 PROP_DECLINED = "s4me_flaresolverr_declined"
@@ -57,12 +69,70 @@ def _use_app_instead():
     return True
 
 
-def is_windows():
-    return bool(xbmc.getCondVisibility("system.platform.windows"))
+def _system(name):
+    return bool(xbmc.getCondVisibility("system.platform.%s" % name))
+
+
+def _find(program):
+    # Kodi su macOS non eredita il PATH del terminale
+    places = os.environ.get("PATH", "").split(os.pathsep) + ["/usr/bin", "/usr/local/bin", "/opt/homebrew/bin",
+                                                             "/storage/.kodi/addons/service.system.docker/bin"]
+    for folder in places:
+        path = os.path.join(folder, program)
+        if folder and os.path.isfile(path) and os.access(path, os.X_OK):
+            return path
+    return None
+
+
+def _linux_x64():
+    # Kodi a 32 bit su un sistema a 64 bit: probabilmente mancano le librerie, il programma non partirebbe
+    return _system("linux") and not _system("android") and platform.machine().lower() in ("amd64", "x86_64") \
+        and sys.maxsize > 2 ** 32
+
+
+def _docker(*args, **kwargs):
+    """Esegue un comando docker. Ritorna (riuscito, testo)."""
+    try:
+        p = subprocess.Popen([_find("docker")] + list(args), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        timer = threading.Timer(kwargs.get("timeout", 10), p.kill)
+        timer.start()
+        try:
+            out = p.communicate()[0].decode("utf-8", "replace").strip()
+        finally:
+            timer.cancel()
+        return p.returncode == 0, out
+    except Exception as e:
+        return False, str(e)
+
+
+_kind_state = None
+
+
+def kind():
+    """Come si puo avere FlareSolverr su questo dispositivo: WINDOWS, LINUX, DOCKER, oppure None."""
+    global _kind_state
+    if _kind_state is None:
+        found = ""
+        if _system("windows"):
+            if platform.machine().lower() in ("amd64", "x86_64"):
+                found = WINDOWS
+        elif _system("android"):
+            pass
+        elif _linux_x64() and _find("Xvfb"):
+            found = LINUX
+        elif (_system("linux") or _system("osx")) and _find("docker") and _docker("version")[0]:
+            found = DOCKER  # risponde anche il servizio, non solo il comando
+        _kind_state = found
+    return _kind_state or None
+
+
+def uses_folder():
+    """True se il programma si scarica in una cartella: solo allora serve la riga nelle impostazioni."""
+    return kind() in (WINDOWS, LINUX) or (kind() is None and _linux_x64())
 
 
 def _supported():
-    return is_windows() and platform.machine().lower() in ("amd64", "x86_64")
+    return kind() is not None
 
 
 def _default_dir():
@@ -98,12 +168,18 @@ def choose_folder():
     return True
 
 
+def _exe_name():
+    return "flaresolverr.exe" if kind() == WINDOWS else "flaresolverr"
+
+
 def exe_path():
-    # lo zip ufficiale contiene la cartella "flaresolverr"
-    return os.path.join(_base_dir(), "flaresolverr", "flaresolverr.exe")
+    # l'archivio ufficiale contiene la cartella "flaresolverr"
+    return os.path.join(_base_dir(), "flaresolverr", _exe_name())
 
 
 def is_installed():
+    if kind() == DOCKER:
+        return _docker("inspect", "--type", "container", DOCKER_NAME)[0]
     return os.path.isfile(exe_path())
 
 
@@ -138,20 +214,60 @@ def _release():
     try:
         data = json.loads(urlopen(Request(API_LATEST, headers={"User-Agent": "S4Me"}), timeout=15).read().decode("utf-8"))
         for asset in data.get("assets", []):
-            if asset.get("name") == ASSET:
+            if asset.get("name") == ASSETS[kind()]:
                 digest = asset.get("digest") or ""
                 sha = digest[7:] if digest.startswith("sha256:") else ""
                 return asset["browser_download_url"], sha
     except Exception as e:
         logger.info("S4Me: FlareSolverr, API di GitHub non disponibile: %s" % e)
-    return DIRECT_URL, ""
+    return DIRECT_URL + ASSETS[kind()], ""
+
+
+def _download_docker():
+    """Scarica l'immagine ufficiale. Il contenitore lo crea _start la prima volta."""
+    progress = xbmcgui.DialogProgress()
+    progress.create(TITLE, "Scarico l'immagine Docker, possono servire alcuni minuti...")
+    try:
+        result = {}
+        worker = threading.Thread(target=lambda: result.update(r=_docker("pull", DOCKER_IMAGE, timeout=1800)))
+        worker.daemon = True
+        worker.start()
+        monitor = xbmc.Monitor()
+        while worker.is_alive():
+            if progress.iscanceled() or monitor.waitForAbort(0.5):
+                return False
+        ok, out = result.get("r", (False, ""))
+        if not ok:
+            logger.error("S4Me: FlareSolverr, docker pull fallito: %s" % out[-300:])
+            xbmcgui.Dialog().ok(TITLE, "Download non riuscito: %s" % out[-200:])
+        return ok
+    finally:
+        progress.close()
+
+
+def _extract(archive, folder):
+    if archive.endswith(".zip.part"):
+        with zipfile.ZipFile(archive) as z:
+            z.extractall(folder)
+        return
+    with tarfile.open(archive, "r:gz") as t:
+        if hasattr(tarfile, "data_filter"):
+            t.extractall(folder, filter="data")
+        else:
+            root = os.path.realpath(folder) + os.sep
+            for member in t.getmembers():
+                if not os.path.realpath(os.path.join(folder, member.name)).startswith(root):
+                    raise IOError("percorso non valido nell'archivio")
+            t.extractall(folder)
 
 
 def download():
     """Scarica e scompatta l'ultima versione. Ritorna True se l'eseguibile e pronto."""
     import hashlib
+    if kind() == DOCKER:
+        return _download_docker()
     base = _base_dir()
-    part = os.path.join(base, ASSET + ".part")
+    part = os.path.join(base, ASSETS[kind()] + ".part")
     new_dir = os.path.join(base, "nuovo")
     progress = xbmcgui.DialogProgress()
     progress.create(TITLE, "Collegamento a GitHub...")
@@ -183,11 +299,14 @@ def download():
 
         progress.update(90, "Estrazione in corso, attendere...")
         shutil.rmtree(new_dir, ignore_errors=True)
-        with zipfile.ZipFile(part) as z:
-            z.extractall(new_dir)
+        _extract(part, new_dir)
         source = os.path.join(new_dir, "flaresolverr")
-        if not os.path.isfile(os.path.join(source, "flaresolverr.exe")):
-            raise IOError("flaresolverr.exe non trovato nello zip")
+        if not os.path.isfile(os.path.join(source, _exe_name())):
+            raise IOError("%s non trovato nell'archivio" % _exe_name())
+        if kind() == LINUX:
+            os.chmod(os.path.join(source, _exe_name()), 0o755)
+            if not os.access(os.path.join(source, _exe_name()), os.X_OK):
+                raise IOError("in questa cartella non si possono eseguire programmi, scegline un'altra")
         target = os.path.join(base, "flaresolverr")
         if os.path.isdir(target):
             shutil.rmtree(target)
@@ -207,10 +326,27 @@ def download():
             pass
 
 
+def _start_docker(parsed):
+    local = parsed.hostname in ("127.0.0.1", "localhost")
+    if is_installed():
+        ok, out = _docker("start", DOCKER_NAME, timeout=30)
+    else:
+        # in locale la porta si apre solo per questo computer
+        ok, out = _docker("run", "-d", "--name", DOCKER_NAME, "-e", "LOG_LEVEL=info", "-p",
+                          "%s%d:8191" % ("127.0.0.1:" if local else "", parsed.port or 8191), DOCKER_IMAGE, timeout=60)
+    if not ok:
+        logger.error("S4Me: FlareSolverr, contenitore non avviato: %s" % out[-300:])
+    return ok
+
+
 def _start(url):
-    """Avvia FlareSolverr ridotto a icona e aspetta che risponda."""
-    import subprocess
+    """Avvia FlareSolverr (su Windows ridotto a icona) e aspetta che risponda."""
     parsed = urlparse(url)
+    if kind() == DOCKER:
+        if not _start_docker(parsed):
+            _notify("Il contenitore Docker non si avvia", 8000)
+            return False
+        return _wait_ready(url, None, "docker logs %s" % DOCKER_NAME)
     exe = exe_path()
     env = dict(os.environ)
     # Con il PC in italiano FlareSolverr non riconosce la challenge: serve LANG con il trattino
@@ -221,17 +357,28 @@ def _start(url):
     env["LOG_FILE"] = os.path.join(_base_dir(), "flaresolverr.log")
     env = dict((str(k), str(v)) for k, v in env.items())
 
-    startupinfo = subprocess.STARTUPINFO()
-    startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-    startupinfo.wShowWindow = 7  # ridotto a icona senza togliere il primo piano a Kodi
     try:
-        process = subprocess.Popen([exe], cwd=os.path.dirname(exe), env=env, startupinfo=startupinfo,
-                                   creationflags=0x00000010)  # CREATE_NEW_CONSOLE
+        if kind() == WINDOWS:
+            startupinfo = subprocess.STARTUPINFO()
+            startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+            startupinfo.wShowWindow = 7  # ridotto a icona senza togliere il primo piano a Kodi
+            process = subprocess.Popen([exe], cwd=os.path.dirname(exe), env=env, startupinfo=startupinfo,
+                                       creationflags=0x00000010)  # CREATE_NEW_CONSOLE
+        else:
+            # le librerie e il Python di Kodi non devono finire nel programma
+            for name in ("LD_LIBRARY_PATH", "LD_PRELOAD", "PYTHONHOME", "PYTHONPATH"):
+                env.pop(name, None)
+            with open(os.devnull, "r+b") as nothing:
+                process = subprocess.Popen([exe], cwd=os.path.dirname(exe), env=env, stdin=nothing, stdout=nothing,
+                                           stderr=nothing, close_fds=True, preexec_fn=os.setsid)
     except Exception as e:
         logger.error("S4Me: FlareSolverr, avvio fallito: %s" % e)
         _notify("Avvio non riuscito: %s" % e, 8000)
         return False
+    return _wait_ready(url, process, env["LOG_FILE"])
 
+
+def _wait_ready(url, process, log_file):
     _notify("Avvio in corso...")
     monitor = xbmc.Monitor()
     limit = time.time() + START_TIMEOUT
@@ -239,10 +386,10 @@ def _start(url):
         if _is_running(url, 2):
             logger.info("S4Me: FlareSolverr avviato")
             return True
-        if process.poll() is not None or monitor.waitForAbort(1):
+        if (process and process.poll() is not None) or monitor.waitForAbort(1):
             break
-    logger.error("S4Me: FlareSolverr non risponde dopo l'avvio (log: %s)" % env["LOG_FILE"])
-    _notify("Non si è avviato, guarda flaresolverr.log", 8000)
+    logger.error("S4Me: FlareSolverr non risponde dopo l'avvio (log: %s)" % log_file)
+    _notify("Non si è avviato, guarda %s" % os.path.basename(log_file), 8000)
     return False
 
 
@@ -267,11 +414,11 @@ def ensure_running(url):
             choice = xbmcgui.Dialog().yesnocustom(
                 "Verifica Cloudflare",
                 "Alcuni siti chiedono una verifica. Puoi scaricare FlareSolverr su questo PC (%s) "
-                "oppure usare l'app S4Me Assistant su un telefono o una Fire Stick." % SIZE_TEXT,
+                "oppure usare l'app S4Me Assistant su un telefono o una Fire Stick." % SIZES[kind()],
                 customlabel="Usa l'app", nolabel="Non ora", yeslabel="Scarica", autoclose=30000)
             if choice == 2 and _use_app_instead():
                 return
-            if choice != 1 or not choose_folder() or not download():
+            if choice != 1 or not (kind() == DOCKER or choose_folder()) or not download():
                 logger.info("S4Me: FlareSolverr, scaricamento rifiutato o non riuscito")
                 window.setProperty(PROP_DECLINED, "1")
                 return
@@ -281,14 +428,15 @@ def ensure_running(url):
 def download_from_settings():
     """Pulsante nelle impostazioni."""
     if not _supported():
-        xbmcgui.Dialog().ok(TITLE, "Il download è solo per PC Windows a 64 bit.\n"
-                                   "Su Fire Stick e Android usa S4Me Assistant oppure l'indirizzo "
-                                   "di un FlareSolverr su un altro computer.")
+        xbmcgui.Dialog().ok(TITLE, NO_XVFB if _linux_x64() else
+                            "Il download è per Windows e Linux a 64 bit. Su Raspberry, altri ARM e Mac serve Docker.\n"
+                            "Su Fire Stick e Android usa S4Me Assistant oppure l'indirizzo di un FlareSolverr "
+                            "su un altro computer.")
         return
     if is_installed() and not xbmcgui.Dialog().yesno(TITLE, "FlareSolverr è già scaricato. Lo scarico di nuovo?\n"
                                                     "Se e aperto, chiudilo prima."):
         return
-    if choose_folder() and download():
+    if (kind() == DOCKER or choose_folder()) and download():
         xbmcgui.Window(10000).clearProperty(PROP_DECLINED)
         xbmcgui.Dialog().ok(TITLE, "FlareSolverr è pronto.\nSi avvia da solo quando serve.")
 
@@ -302,9 +450,12 @@ def folder_changed():
     if window.getProperty(PROP_CHOSEN):
         window.clearProperty(PROP_CHOSEN)
         return
-    if not _supported() or is_installed():
+    if kind() is None and _linux_x64():
+        xbmcgui.Dialog().ok(TITLE, NO_XVFB)
         return
-    if xbmcgui.Dialog().yesno(TITLE, "FlareSolverr non è in questa cartella (%s).\nLo scarico adesso?" % SIZE_TEXT):
+    if not uses_folder() or is_installed():
+        return
+    if xbmcgui.Dialog().yesno(TITLE, "FlareSolverr non è in questa cartella (%s).\nLo scarico adesso?" % SIZES[kind()]):
         if download():
             xbmcgui.Window(10000).clearProperty(PROP_DECLINED)
             xbmcgui.Dialog().ok(TITLE, "FlareSolverr è pronto.\nSi avvia da solo quando serve.")
