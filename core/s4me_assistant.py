@@ -701,6 +701,7 @@ CF_NAME = "cf_clearance"
 _app_lock = threading.Lock()
 _flare_lock = threading.Lock()
 _flare_manager = None
+_flare_users = 0  # siti che stanno usando, o aspettano, la sessione condivisa
 _flare_manager_url = None
 _flare_notified = False
 _flare_request_lock = threading.Lock()
@@ -709,7 +710,7 @@ _flare_challenge_notified = False
 
 def get_cf_method():
     """Metodo scelto nelle impostazioni: 'app', 'flaresolverr' oppure 'auto'."""
-    value = config.get_setting("s4me_cf_method", default="S4Me Assistant")
+    value = config.get_setting("s4me_cf_method", default="Automatico")
     if value in ("FlareSolverr", 1, "1"):
         return "flaresolverr"
     if value in ("Automatico", 2, "2"):
@@ -742,13 +743,34 @@ def _local_app_open():
 
 
 def needs_flaresolverr():
-    """True se prima di una ricerca conviene avviare FlareSolverr: con 'Automatico' solo se l'app non risponde."""
+    """True se prima di una ricerca conviene avviare FlareSolverr: con 'Automatico' se c'e, o se l'app non risponde."""
     method = get_cf_method()
     if method != "auto":
         return method == "flaresolverr"
     if not _flaresolverr_here():
         return False
+    if _flaresolverr_ready():
+        return True
     return not (_local_app_open() if is_local() else _raw_test_connection()[0])
+
+
+_flare_ready_state = (0, False)
+
+
+def _flaresolverr_ready():
+    """True se FlareSolverr risponde all'indirizzo impostato (programma, Docker, altro computer) o se e su
+    questo PC e basta avviarlo. La risposta vale 30 secondi: un indirizzo spento fa perdere tempo."""
+    global _flare_ready_state
+    checked, state = _flare_ready_state
+    if time.time() - checked < 30:
+        return state
+    try:
+        from core import flaresolverr_pc
+        state = flaresolverr_pc.is_ready(get_flaresolverr_url())
+    except Exception:
+        state = False
+    _flare_ready_state = (time.time(), state)
+    return state
 
 
 def get_flaresolverr_url():
@@ -948,6 +970,16 @@ def _resolve_with_app(domain):
 
 # ---------------------------------------------------------------- provider 2: FlareSolverr
 
+def _flaresolverr_is_program():
+    """True se FlareSolverr e un programma di questo PC: in Docker 127.0.0.1 sarebbe il contenitore, non Kodi."""
+    try:
+        from core import flaresolverr_pc
+        return urlparse.urlparse(get_flaresolverr_url()).hostname in ("127.0.0.1", "localhost") \
+            and flaresolverr_pc.started_by_us()
+    except Exception:
+        return False
+
+
 def _get_flaresolverr(reset=False):
     """Manager FlareSolverr condiviso: la sessione viene creata una volta e riusata."""
     global _flare_manager, _flare_manager_url
@@ -964,7 +996,7 @@ def _get_flaresolverr(reset=False):
             # Chromium di FlareSolverr esce solo in IPv4, come Kodi: il cookie resta valido
             try:
                 from core import ipv4proxy
-                proxy = ipv4proxy.proxy_url()
+                proxy = ipv4proxy.proxy_url(_flaresolverr_is_program())
             except Exception as e:
                 logger.error("S4Me: proxy IPv4 non disponibile: %s" % e)
                 proxy = None
@@ -981,6 +1013,28 @@ def _get_flaresolverr(reset=False):
         return _flare_manager
 
 
+def _show_flaresolverr_problem(manager, received_before, domain):
+    """Spiega perche non va quando FlareSolverr risponde. Ritorna True se ha detto qualcosa all'utente."""
+    try:
+        if _global_abort.is_set():
+            return True  # ricerca chiusa dall'utente: non c'e niente da spiegare
+        if not _test_flaresolverr()[0]:
+            return False
+        problem = _flaresolverr_problem(manager, received_before)
+        if problem:
+            from core import flaresolverr_pc
+            flaresolverr_pc.show_problem(problem, not in_global_search())
+        elif manager and "ERR_" in manager.last_message:
+            import xbmcgui
+            xbmcgui.Dialog().notification("FlareSolverr", "%s non si apre" % domain, xbmcgui.NOTIFICATION_WARNING, 5000)
+            return True
+        return bool(problem)
+    except Exception:
+        import traceback
+        logger.error(traceback.format_exc())
+        return False
+
+
 def _notify_flaresolverr_unreachable():
     global _flare_notified
     if _flare_notified:
@@ -994,6 +1048,33 @@ def _notify_flaresolverr_unreachable():
             xbmcgui.NOTIFICATION_WARNING, 8000)
     except Exception:
         pass
+
+
+# errori di rete di Chromium: non e la verifica a fallire, e il browser che non esce
+FLARE_BLOCKED = ("ERR_PROXY_CONNECTION_FAILED", "ERR_NETWORK_ACCESS_DENIED", "ERR_INTERNET_DISCONNECTED",
+                 "ERR_ADDRESS_UNREACHABLE")
+
+
+def _flare_error_page(data):
+    """Se il sito non si apre FlareSolverr risponde lo stesso "ok" con la pagina di errore di Chromium.
+    Ritorna il codice di quell'errore (ERR_...), oppure una stringa vuota."""
+    page = (data.get("solution") or {}).get("response") or ""
+    if 'id="main-frame-error"' not in page and "chrome-error://" not in str((data.get("solution") or {}).get("url")):
+        return ""
+    found = re.search(r"ERR_[A-Z_]+", page)
+    return found.group(0) if found else "ERR_FAILED"
+
+
+def _flaresolverr_problem(manager, received_before):
+    """Perche FlareSolverr non ha dato la pagina, in parole semplici. Stringa vuota se non si sa."""
+    message = manager.last_message if manager else ""
+    if not manager:
+        return "Il browser di FlareSolverr non si apre."
+    from core import ipv4proxy
+    if any(e in message for e in FLARE_BLOCKED) or \
+            (("ERR_" in message or "timeout" in message.lower()) and ipv4proxy.received == received_before):
+        return "Il browser di FlareSolverr non riesce a collegarsi a internet."
+    return ""
 
 
 def _notify_flaresolverr_challenge():
@@ -1045,12 +1126,25 @@ def _close_flaresolverr_session():
         _flare_manager = None
     if manager is not None:
         try:
-            manager.clear_flaresolverr_sessions()
+            manager.close_session()
         except Exception:
             pass
 
 
+def _close_detached_browsers():
+    """Chiude i browser che FlareSolverr si e lasciato dietro, solo se nessun sito lo sta usando. Il blocco impedisce
+    che intanto ne parta uno nuovo."""
+    try:
+        from core import flaresolverr_pc
+        with _flare_lock:
+            if _flare_users <= 0:
+                flaresolverr_pc.close_detached()
+    except Exception as e:
+        logger.error("S4Me: FlareSolverr, browser rimasti: %s" % e)
+
+
 def _resolve_with_flaresolverr(domain):
+    global _flare_users
     # su PC: se FlareSolverr e spento lo avvia, la prima volta chiede di scaricarlo
     try:
         from core import flaresolverr_pc
@@ -1061,10 +1155,18 @@ def _resolve_with_flaresolverr(domain):
     except Exception:
         import traceback
         logger.error(traceback.format_exc())
+    with _flare_lock:
+        _flare_users += 1
     try:
         return _resolve_with_flaresolverr_inner(domain)
     finally:
-        _close_flaresolverr_session()
+        # in ricerca globale piu siti usano lo stesso browser: lo chiude l'ultimo, non il primo che finisce
+        with _flare_lock:
+            _flare_users -= 1
+            last = _flare_users <= 0
+        if last:
+            _close_flaresolverr_session()
+            _close_detached_browsers()
 
 
 def _resolve_with_flaresolverr_inner(domain):
@@ -1072,6 +1174,9 @@ def _resolve_with_flaresolverr_inner(domain):
     global _flare_notified
     target = "https://%s" % domain
     t_start = time.time()
+    from core import ipv4proxy
+    received = ipv4proxy.received
+    manager = None
     logger.info("S4Me: FlareSolverr, avvio risoluzione di %s" % domain)
     for attempt in (1, 2):
         # una sola richiesta alla volta: la sessione FlareSolverr e condivisa tra i thread
@@ -1119,11 +1224,16 @@ def _resolve_with_flaresolverr_inner(domain):
                     # FlareSolverr ha provato per tutto il tempo massimo senza superare la challenge:
                     # una nuova sessione non cambia nulla, si evita di aspettare un altro minuto
                     logger.error("S4Me: FlareSolverr, challenge di %s non risolta entro il tempo massimo" % domain)
-                    _notify_flaresolverr_challenge()
+                    if not _show_flaresolverr_problem(manager, received, domain):
+                        _notify_flaresolverr_challenge()
                     return False
                 continue
         solution = data.get("solution") or {}
         status = solution.get("status")
+        if _flare_error_page(data):
+            manager.last_message = _flare_error_page(data)
+            logger.error("S4Me: FlareSolverr, il browser non apre %s: %s" % (domain, manager.last_message))
+            continue
         if data.get("status") != "ok" or status != 200:
             logger.error("S4Me: FlareSolverr, risposta non valida per %s: stato=%s http=%s messaggio=%s"
                          % (domain, data.get("status"), status, data.get("message", "")))
@@ -1160,32 +1270,45 @@ def _resolve_with_flaresolverr_inner(domain):
         else:
             logger.info("S4Me: FlareSolverr, %s risolto in %.1f s" % (resolved, time.time() - t_start))
         return _apply_resolution(domain, resolved, cookies_txt, solution.get("userAgent", ""))
-    _notify_flaresolverr_unreachable()
+    if not _show_flaresolverr_problem(manager, received, domain):
+        _notify_flaresolverr_unreachable()
     return False
 
 
 # ---------------------------------------------------------------- dispatcher
 
+def _automatic_order():
+    """Metodi da provare con 'Automatico', uno alla volta: l'app si cerca solo se serve."""
+    flare_first = _flaresolverr_ready()
+    # su Android con l'indirizzo iniziale (questo dispositivo) FlareSolverr non c'e e non si puo installare
+    flare = flare_first or _flaresolverr_here() or \
+        urlparse.urlparse(get_flaresolverr_url()).hostname not in ("127.0.0.1", "localhost")
+    if flare_first:
+        yield _resolve_with_flaresolverr
+    if is_local() and not _is_android():
+        # non siamo su Android: l'app c'e solo con un emulatore, si guarda la porta con un'attesa
+        # breve perche il ping su Windows impiega circa 2 secondi a fallire
+        alive = _local_app_open()
+    else:
+        alive = _raw_test_connection()[0]
+    if alive or not flare or (_is_android() and is_local()):
+        yield _resolve_with_app
+    if flare and not flare_first:
+        yield _resolve_with_flaresolverr
+
+
 def resolve_domain(domain):
     """
     Risolve la challenge di un dominio con il metodo scelto nelle impostazioni.
-    Con 'Automatico' prova prima l'app (se raggiungibile) e poi FlareSolverr.
+    Con 'Automatico' prova prima FlareSolverr, se c'e, e poi l'app (se raggiungibile): l'app puo chiedere
+    di spuntare una casella e senza risposta tiene fermi per minuti, FlareSolverr fa da solo.
     Ritorna True se cookie e user agent sono stati salvati e caricati.
     """
     method = get_cf_method()
     if method == "flaresolverr":
         order = [_resolve_with_flaresolverr]
     elif method == "auto":
-        if is_local() and not _is_android():
-            # non siamo su Android: l'app c'e solo con un emulatore, si guarda la porta con un'attesa
-            # breve perche il ping su Windows impiega circa 2 secondi a fallire
-            alive = _local_app_open()
-        else:
-            alive, _ = _raw_test_connection()
-        if alive or (_is_android() and is_local()):
-            order = [_resolve_with_app, _resolve_with_flaresolverr]
-        else:
-            order = [_resolve_with_flaresolverr]
+        order = _automatic_order()
     else:
         order = [_resolve_with_app]
     for provider in order:
@@ -1902,12 +2025,46 @@ def _test_flaresolverr():
         return False, "FlareSolverr: %s" % e
 
 
+def _test_flaresolverr_page():
+    """Apre una pagina vera con FlareSolverr: rispondere non basta, un firewall puo bloccare solo il suo browser."""
+    import json
+    from core import flaresolverr_pc, ipv4proxy
+    from core.flaresolverr import FlareSolverrManager
+    ok, message = _test_flaresolverr()
+    if not ok:
+        return False, "FlareSolverr non risponde su %s" % get_flaresolverr_url()
+    received = ipv4proxy.received
+    manager = FlareSolverrManager(flaresolverr_url=get_flaresolverr_url(),
+                                  proxy=ipv4proxy.proxy_url(_flaresolverr_is_program()))
+    try:
+        data = {}
+        if manager.flaresolverr_session:
+            data = json.loads(manager._post_request({"cmd": "request.get", "url": TEST_PAGE, "maxTimeout": 20000,
+                                                     "session": manager.flaresolverr_session}) or "{}")
+        if _flare_error_page(data):
+            manager.last_message = _flare_error_page(data)
+        elif data.get("status") == "ok" and (data.get("solution") or {}).get("status") == 200:
+            return True, message + ", il suo browser apre le pagine"
+        problem = _flaresolverr_problem(manager if manager.flaresolverr_session else None, received)
+        files = flaresolverr_pc.files_to_allow()
+        if problem:
+            problem += " Spesso lo blocca un antivirus o un firewall."
+            if files:
+                problem += " Consenti questi file:\n" + "\n".join(files)
+        return False, problem or "FlareSolverr risponde ma non apre le pagine: %s" % manager.last_message[:200]
+    finally:
+        manager.close_session()
+
+
+TEST_PAGE = "https://example.com/"
+
+
 def test_connection():
     """
     Testa la connessione secondo il metodo scelto. NON avvia l'app.
     Con 'Automatico' basta che uno dei due risponda.
     Returns:
-        tuple (success: bool, message: str)
+        tuple (success: bool, message: str, complete: bool): complete e False se uno dei due non va
     """
     method = get_cf_method()
     results = []
@@ -1915,9 +2072,9 @@ def test_connection():
         ok, msg = _raw_test_connection()
         results.append((ok, ("App: " + msg) if method == "auto" else msg))
     if method in ("flaresolverr", "auto"):
-        results.append(_test_flaresolverr())
-    success = any(ok for ok, _ in results)
-    return success, " | ".join(msg for _, msg in results)
+        results.append(_test_flaresolverr_page())
+    oks = [ok for ok, _ in results]
+    return any(oks), "\n".join(msg for _, msg in results), all(oks)
 
 
 # ============================================================================
@@ -2030,10 +2187,18 @@ def clear_all_cookies(all_sites=False):
         all_sites: elimina anche tutti gli altri cookie salvati da S4Me (cookies.dat), non solo cf_clearance
 
     Returns:
-        tuple (removed_count, message)
+        tuple (numero di siti, message)
     """
     global _domain_user_agents
-    removed = 0
+    # si contano i siti, non i cookie: un sito puo averne molti, e S4Me salva piu file per ogni verifica
+    sites, verified = set(), set()
+
+    def add(name, check):
+        name = _sanitize_domain(name)
+        name = name[4:] if name.startswith("www_") else name
+        sites.add(name)
+        if check:
+            verified.add(name)
     
     # 1. Cookie nella cartella privata dell'addon
     cookies_dir = os.path.join(config.get_data_path(), "cookies")
@@ -2043,7 +2208,7 @@ def clear_all_cookies(all_sites=False):
                 filepath = os.path.join(cookies_dir, filename)
                 if os.path.isfile(filepath):
                     os.remove(filepath)
-                    removed += 1
+                    add(filename.rsplit(".", 1)[0], filename.endswith(".txt"))
             except Exception:
                 pass
 
@@ -2054,7 +2219,7 @@ def clear_all_cookies(all_sites=False):
                 filepath = os.path.join(SHARED_COOKIES_PATH, filename)
                 if os.path.isfile(filepath):
                     os.remove(filepath)
-                    removed += 1
+                    add(filename.rsplit(".", 1)[0], filename.endswith(".txt"))
             except Exception:
                 pass
 
@@ -2073,19 +2238,21 @@ def clear_all_cookies(all_sites=False):
                 to_remove.append(cookie)
         for cookie in to_remove:
             httptools.cj.clear(cookie.domain, cookie.path, cookie.name)
+            add(cookie.domain, cookie.name == "cf_clearance")
         if to_remove:
             httptools.save_cookies()
-            removed += len(to_remove)
     except Exception:
         pass
 
     # 5. Cookie del browser dell'app
     app_cleared = clear_app_cookies()
+    msg = "Eliminati i cookie di %d %s" % (len(sites), "sito" if len(sites) == 1 else "siti")
+    if verified:
+        msg += ", %d con verifica" % len(verified)
     if app_cleared:
-        msg = ("Eliminati %d cookie S4Me e quelli dell'app" % removed if removed
-               else "Eliminati i cookie dell'app (in S4Me non ce n'erano)")
+        msg = msg + ", e quelli dell'app" if sites else "Eliminati i cookie dell'app (in S4Me non ce n'erano)"
     else:
-        msg = "Eliminati %d cookie S4Me" % removed if removed else "Nessun cookie S4Me da eliminare"
+        msg = msg if sites else "Nessun cookie S4Me da eliminare"
         if is_enabled() and get_cf_method() != "flaresolverr":
             msg += "; app non raggiungibile"
     # le pagine scaricate dall'app e i siti senza verifica ripartono da zero insieme ai cookie
@@ -2096,7 +2263,7 @@ def clear_all_cookies(all_sites=False):
     except Exception:
         pass
     logger.info("S4Me: %s" % msg)
-    return removed, msg
+    return len(sites), msg
 
 
 # ============================================================================

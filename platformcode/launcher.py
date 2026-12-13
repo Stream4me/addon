@@ -171,11 +171,13 @@ def run(item=None):
             import xbmc
             xbmc.executebuiltin('Dialog.Close(addonsettings)')
             from core import s4me_assistant
-            success, message = s4me_assistant.test_connection()
-            if success:
+            platformtools.dialog_notification("Test connessione", "Prova in corso...", time=3000, sound=False)
+            success, message, complete = s4me_assistant.test_connection()
+            if complete:
                 platformtools.dialog_notification("Test connessione", message, time=5000, sound=False)
             else:
-                platformtools.dialog_notification("Test connessione", "Fallito: " + message, time=5000, sound=False)
+                # resta aperto: puo contenere i percorsi dei file da consentire nell'antivirus
+                platformtools.dialog_textviewer("Test connessione" if success else "Test connessione fallito", message)
 
         # S4Me Assistant: QR code dell'APK
         elif item.action == "s4me_show_qr":
@@ -186,12 +188,15 @@ def run(item=None):
                 platformtools.dialog_notification("S4Me Assistant", "Errore: " + str(e), time=4000, sound=False)
 
         # FlareSolverr sullo stesso PC di Kodi (Windows, Linux, Docker)
-        elif item.action == "s4me_download_flaresolverr":
+        elif item.action in ("s4me_download_flaresolverr", "s4me_remove_flaresolverr"):
             import xbmc
             xbmc.executebuiltin('Dialog.Close(addonsettings)')
             try:
                 from core import flaresolverr_pc
-                flaresolverr_pc.download_from_settings()
+                if item.action == "s4me_remove_flaresolverr":
+                    flaresolverr_pc.remove_from_settings()
+                else:
+                    flaresolverr_pc.download_from_settings()
             except Exception as e:
                 platformtools.dialog_notification("FlareSolverr", "Errore: " + str(e), time=4000, sound=False)
 

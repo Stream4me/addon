@@ -6,6 +6,10 @@
 # Immagine Docker ufficiale (x86, x64, ARM): Linux su Raspberry e simili, e macOS, se Docker e installato.
 # Android, Fire Stick e gli altri usano S4Me Assistant o un FlareSolverr su un altro computer.
 #
+# Il programma parte insieme a Kodi, cosi la ricerca non aspetta il suo avvio, e si chiude con Kodi (start_with_kodi
+# e stop_ours, chiamati da service.py). La finestra si vede solo se la si vuole. Si chiude solo quello avviato da
+# S4Me: uno aperto a mano, in Docker o su un altro computer non si tocca.
+#
 # Vale solo quando Kodi e FlareSolverr stanno sullo stesso PC. Con un indirizzo di
 # un altro computer (macchina virtuale, NAS) qui non si fa nulla.
 
@@ -43,9 +47,15 @@ SIZES = {WINDOWS: "circa 400 MB da scaricare, 850 MB sul disco", LINUX: "circa 2
          DOCKER: "immagine Docker ufficiale, alcune centinaia di MB"}
 NO_XVFB = "Su Linux FlareSolverr ha bisogno di Xvfb.\nInstallalo e riprova (per esempio: sudo apt install xvfb)."
 START_TIMEOUT = 90
+# dopo un download fallito non si ripropone per questi secondi: basta per finire la ricerca in corso
+FAILED_PAUSE = 180
+# impostazione "Finestra di FlareSolverr"
+WINDOW_ASK, WINDOW_HIDDEN, WINDOW_VISIBLE = "Chiedi", "Nascosta", "Visibile"
 # proprieta della finestra Home: durano fino alla chiusura di Kodi, anche tra una ricerca e l'altra
 PROP_DECLINED = "s4me_flaresolverr_declined"
+PROP_FAILED = "s4me_flaresolverr_failed"
 PROP_CHOSEN = "s4me_flaresolverr_chosen"
+PROP_PROBLEM = "s4me_flaresolverr_problem"
 
 _lock = threading.Lock()
 
@@ -77,6 +87,9 @@ def _find(program):
     # Kodi su macOS non eredita il PATH del terminale
     places = os.environ.get("PATH", "").split(os.pathsep) + ["/usr/bin", "/usr/local/bin", "/opt/homebrew/bin",
                                                              "/storage/.kodi/addons/service.system.docker/bin"]
+    if _system("windows"):
+        program += ".exe"
+        places.append(os.path.join(os.environ.get("ProgramFiles", "C:\\Program Files"), "Docker", "Docker", "resources", "bin"))
     for folder in places:
         path = os.path.join(folder, program)
         if folder and os.path.isfile(path) and os.access(path, os.X_OK):
@@ -90,10 +103,16 @@ def _linux_x64():
         and sys.maxsize > 2 ** 32
 
 
+def _no_window():
+    # su Windows un comando da riga di comando aprirebbe per un attimo una finestra nera
+    return {"creationflags": 0x08000000} if _system("windows") else {}
+
+
 def _docker(*args, **kwargs):
     """Esegue un comando docker. Ritorna (riuscito, testo)."""
     try:
-        p = subprocess.Popen([_find("docker")] + list(args), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        p = subprocess.Popen([_find("docker")] + list(args), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             **_no_window())
         timer = threading.Timer(kwargs.get("timeout", 10), p.kill)
         timer.start()
         try:
@@ -131,16 +150,28 @@ def uses_folder():
     return kind() in (WINDOWS, LINUX) or (kind() is None and _linux_x64())
 
 
+def sync_settings():
+    """Le righe di FlareSolverr su questo PC si vedono sempre, tranne dove il programma non puo girare (Android, ARM).
+    Predefinito cancella sia questo segno sia la cartella: il servizio li controlla all'avvio e a ogni modifica.
+    Aggiorna anche la riga Installa / Rimuovi. Ritorna True se FlareSolverr c'era e non c'e piu."""
+    hidden = not uses_folder()
+    if bool(config.get_setting("s4me_flaresolverr_hidden")) != hidden:
+        config.set_setting("s4me_flaresolverr_hidden", hidden)
+    if not hidden and not config.get_setting("s4me_flaresolverr_dir"):
+        # cartella predefinita: cosi il percorso si vede nella riga delle impostazioni
+        config.set_setting("s4me_flaresolverr_dir", config.get_data_path().rstrip("\\/"))
+    before, now = bool(config.get_setting("s4me_flaresolverr_installed")), bool(exe_path())
+    if before != now:
+        config.set_setting("s4me_flaresolverr_installed", now)
+    return before and not now
+
+
 def _supported():
     return kind() is not None
 
 
-def _default_dir():
-    return os.path.join(config.get_data_path(), "flaresolverr")
-
-
-def _base_dir():
-    """Cartella scelta dall'utente nelle impostazioni, altrimenti quella dell'addon."""
+def _chosen_dir():
+    """Cartella scelta dall'utente nelle impostazioni, altrimenti quella dei dati dell'addon."""
     chosen = (config.get_setting("s4me_flaresolverr_dir", default="") or "").strip()
     if chosen:
         try:
@@ -148,23 +179,44 @@ def _base_dir():
             chosen = xbmcvfs.translatePath(chosen)
         except Exception:
             pass
-        return os.path.join(chosen, "FlareSolverr")
-    return _default_dir()
+    return chosen or config.get_data_path()
+
+
+def _base_dir():
+    """Cartella in cui si scarica: FlareSolverr dentro quella scelta, o quella scelta se si chiama gia cosi."""
+    chosen = _chosen_dir()
+    if os.path.basename(os.path.normpath(chosen)).lower() == "flaresolverr":
+        return chosen
+    return os.path.join(chosen, "FlareSolverr")
+
+
+def _nearest_dir(path):
+    """La cartella, o la prima esistente risalendo. None se manca anche il disco (per esempio una chiavetta tolta)."""
+    path = os.path.normpath(path)
+    while not os.path.isdir(path):
+        parent = os.path.dirname(path)
+        if parent == path:
+            return None
+        path = parent
+    return path
+
+
+def _set_dir(path):
+    """Salva la cartella. La modifica arriva anche al servizio: il segno gli dice che qui ci pensa gia il chiamante."""
+    if os.path.normpath(path) != os.path.normpath(config.get_setting("s4me_flaresolverr_dir", default="") or "."):
+        xbmcgui.Window(10000).setProperty(PROP_CHOSEN, os.path.normpath(path))
+    config.set_setting("s4me_flaresolverr_dir", path.rstrip("\\/") if len(path) > 3 else path)
 
 
 def choose_folder():
     """Fa scegliere dove salvare ed eseguire FlareSolverr. Ritorna False se l'utente annulla."""
-    current = os.path.dirname(_base_dir()) if config.get_setting("s4me_flaresolverr_dir", default="") \
-        else os.path.dirname(_default_dir())
-    path = xbmcgui.Dialog().browse(3, "Dove salvare FlareSolverr (verra creata la cartella FlareSolverr)",
-                                   "files", "", False, True, current)
+    # la cartella salvata puo non esistere piu: si parte da una che esiste
+    path = xbmcgui.Dialog().browse(3, "Dove si trova FlareSolverr, o dove scaricarlo", "files", "", False, True,
+                                   _nearest_dir(_chosen_dir()) or config.get_data_path())
     if not path:
         return False
-    # la modifica arriva anche al servizio: qui il download lo gestisce il chiamante, il servizio non deve chiedere di nuovo
-    if os.path.normpath(path) != os.path.normpath(config.get_setting("s4me_flaresolverr_dir", default="") or "."):
-        xbmcgui.Window(10000).setProperty(PROP_CHOSEN, "1")
-    config.set_setting("s4me_flaresolverr_dir", path.rstrip("\\/") if len(path) > 3 else path)
-    logger.info("S4Me: FlareSolverr, cartella scelta: %s" % _base_dir())
+    _set_dir(path)
+    logger.info("S4Me: FlareSolverr, cartella scelta: %s" % path)
     return True
 
 
@@ -173,14 +225,51 @@ def _exe_name():
 
 
 def exe_path():
-    # l'archivio ufficiale contiene la cartella "flaresolverr"
-    return os.path.join(_base_dir(), "flaresolverr", _exe_name())
+    """Percorso del programma, oppure None. Va bene anche una copia scaricata a mano: si guarda nella cartella
+    scelta e in quelle con i nomi dell'archivio ufficiale (flaresolverr, flaresolverr_windows_x64)."""
+    if kind() not in (WINDOWS, LINUX):
+        return None
+    chosen = _chosen_dir()
+    for first in ("", "FlareSolverr", "flaresolverr", ASSETS[kind()].split(".")[0]):
+        for second in ("", "flaresolverr"):
+            folder = os.path.join(chosen, first, second)
+            # senza le sue cartelle il programma non parte: una copia rimasta a meta vale come mancante
+            if os.path.isfile(os.path.join(folder, _exe_name())) and \
+                    any(os.path.isdir(os.path.join(folder, name)) for name in ("_internal", "chrome")):
+                return os.path.normpath(os.path.join(folder, _exe_name()))
+    return None
+
+
+def container():
+    """Nome del contenitore Docker di FlareSolverr gia creato su questo computer, oppure None."""
+    if kind() is None or not _find("docker"):
+        return None
+    ok, out = _docker("ps", "-a", "--format", "{{.Names}}|{{.Image}}")
+    if not ok:
+        return None
+    found = [line.strip().split("|", 1) for line in out.splitlines() if "|" in line]
+    for name, image in found:
+        if name == DOCKER_NAME:
+            return name
+    for name, image in found:
+        if "flaresolverr" in image.lower():
+            return name
+    return None
 
 
 def is_installed():
-    if kind() == DOCKER:
-        return _docker("inspect", "--type", "container", DOCKER_NAME)[0]
-    return os.path.isfile(exe_path())
+    return bool(exe_path() or container())
+
+
+def _default_dir():
+    return os.path.normpath(_chosen_dir()) == os.path.normpath(config.get_data_path())
+
+
+def is_ready(url):
+    """True se FlareSolverr risponde, o se e su questo PC e basta avviarlo. Usato dal metodo Automatico."""
+    if _is_running(url, 2):
+        return True
+    return _supported() and _is_this_pc(urlparse(url).hostname) and is_installed()
 
 
 def _root_url(url):
@@ -207,6 +296,34 @@ def _is_this_pc(host):
 
 def _notify(message, ms=5000):
     xbmcgui.Dialog().notification(TITLE, message, xbmcgui.NOTIFICATION_INFO, ms, False)
+
+
+def files_to_allow():
+    """I file da consentire nell'antivirus, oppure None se FlareSolverr non e un programma di questo PC."""
+    exe = exe_path()
+    if not exe:
+        return None
+    folder = os.path.dirname(exe)
+    chrome = os.path.join(folder, "_internal", "chrome", "chrome.exe" if kind() == WINDOWS else "chrome")
+    return [exe, chrome]
+
+
+def show_problem(what, wait=True):
+    """Spiega perche FlareSolverr non va, una volta per ogni apertura di Kodi. La finestra resta finche non la si
+    chiude; con wait=False (ricerca in corso) si chiude da sola dopo 30 secondi per non fermare la ricerca."""
+    window = xbmcgui.Window(10000)
+    if window.getProperty(PROP_PROBLEM) == what:
+        return
+    window.setProperty(PROP_PROBLEM, what)
+    files = files_to_allow()
+    text = "%s\nSpesso lo blocca un antivirus o un firewall, anche senza avvisare." % what
+    if files:
+        text += " Consenti questi file:\n%s" % "\n".join(files)
+    logger.error("S4Me: FlareSolverr, %s" % text.replace("\n", " "))
+    if wait:
+        xbmcgui.Dialog().textviewer(TITLE, text)
+    else:
+        xbmcgui.Dialog().yesno(TITLE, text, nolabel="Chiudi", yeslabel="OK", autoclose=30000)
 
 
 def _release():
@@ -261,12 +378,48 @@ def _extract(archive, folder):
             t.extractall(folder)
 
 
+def _install(source, target):
+    """Mette i file nella cartella sostituendo solo quelli con lo stesso nome: il resto della cartella non si tocca.
+    Se qualcosa va storto (per esempio il programma e aperto) rimette tutto come prima."""
+    done = []
+    try:
+        for name in os.listdir(source):
+            path, old = os.path.join(target, name), os.path.join(target, name + ".s4me_old")
+            if os.path.isdir(old):
+                shutil.rmtree(old)
+            elif os.path.exists(old):
+                os.remove(old)
+            had = os.path.exists(path)
+            if had:
+                os.rename(path, old)
+            done.append((path, old, had))
+            os.rename(os.path.join(source, name), path)
+    except Exception:
+        for path, old, had in reversed(done):
+            if os.path.isdir(path):
+                shutil.rmtree(path, ignore_errors=True)
+            elif os.path.exists(path):
+                os.remove(path)
+            if had:
+                os.rename(old, path)
+        raise
+    for path, old, had in done:
+        if os.path.isdir(old):
+            shutil.rmtree(old, ignore_errors=True)
+        elif had:
+            try:
+                os.remove(old)
+            except Exception:
+                pass
+
+
 def download():
     """Scarica e scompatta l'ultima versione. Ritorna True se l'eseguibile e pronto."""
     import hashlib
     if kind() == DOCKER:
         return _download_docker()
-    base = _base_dir()
+    # se c'e gia si aggiorna quello, dovunque sia
+    base = os.path.dirname(exe_path() or "") or _base_dir()
     part = os.path.join(base, ASSETS[kind()] + ".part")
     new_dir = os.path.join(base, "nuovo")
     progress = xbmcgui.DialogProgress()
@@ -307,11 +460,10 @@ def download():
             os.chmod(os.path.join(source, _exe_name()), 0o755)
             if not os.access(os.path.join(source, _exe_name()), os.X_OK):
                 raise IOError("in questa cartella non si possono eseguire programmi, scegline un'altra")
-        target = os.path.join(base, "flaresolverr")
-        if os.path.isdir(target):
-            shutil.rmtree(target)
-        os.rename(source, target)
-        logger.info("S4Me: FlareSolverr installato in %s" % target)
+        stop_ours()
+        _install(source, base)
+        logger.info("S4Me: FlareSolverr installato in %s" % base)
+        sync_settings()
         return True
     except Exception as e:
         logger.error("S4Me: FlareSolverr, download fallito: %s" % e)
@@ -328,8 +480,10 @@ def download():
 
 def _start_docker(parsed):
     local = parsed.hostname in ("127.0.0.1", "localhost")
-    if is_installed():
-        ok, out = _docker("start", DOCKER_NAME, timeout=30)
+    name = container()
+    if name:
+        logger.info("S4Me: FlareSolverr, avvio il contenitore Docker %s" % name)
+        ok, out = _docker("start", name, timeout=30)
     else:
         # in locale la porta si apre solo per questo computer
         ok, out = _docker("run", "-d", "--name", DOCKER_NAME, "-e", "LOG_LEVEL=info", "-p",
@@ -339,29 +493,267 @@ def _start_docker(parsed):
     return ok
 
 
-def _start(url):
-    """Avvia FlareSolverr (su Windows ridotto a icona) e aspetta che risponda."""
+def _show_window():
+    """Con o senza finestra: la prima volta lo chiede, poi vale la risposta (si cambia nelle impostazioni)."""
+    choice = config.get_setting("s4me_flaresolverr_window", default=WINDOW_ASK)
+    if choice in (WINDOW_HIDDEN, WINDOW_VISIBLE):
+        return choice == WINDOW_VISIBLE
+    # pulsanti: 1 = si, 2 = il terzo. Annulla o nessuna risposta entro 20 secondi: nascosta, e la prossima volta richiede
+    answer = xbmcgui.Dialog().yesnocustom(
+        TITLE, "FlareSolverr sta per partire. Vuoi vedere la sua finestra?\nLa scelta si cambia nelle impostazioni.",
+        customlabel="Nascosta", nolabel="Decidi dopo", yeslabel="Visibile", autoclose=20000)
+    if answer in (1, 2):
+        config.set_setting("s4me_flaresolverr_window", WINDOW_VISIBLE if answer == 1 else WINDOW_HIDDEN)
+    return answer == 1
+
+
+def _pid_file():
+    return os.path.join(config.get_data_path(), "flaresolverr_avviato.json")
+
+
+def _remember(pid, exe):
+    """Segna il programma avviato da S4Me: il file vale anche dopo un riavvio di Kodi."""
+    try:
+        with open(_pid_file(), "w") as f:
+            json.dump({"pid": pid, "exe": exe}, f)
+    except Exception as e:
+        logger.error("S4Me: FlareSolverr, pid non salvato: %s" % e)
+
+
+def _process_exe(pid):
+    """Percorso del programma con quel pid, oppure None: il numero puo essere passato a un altro programma."""
+    if not _system("windows"):
+        try:
+            return os.readlink("/proc/%d/exe" % pid)
+        except Exception:
+            return None
+    import ctypes
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL("kernel32")
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
+                                                  ctypes.POINTER(wintypes.DWORD)]
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = kernel.OpenProcess(0x1000, False, pid)
+    if not handle:
+        return None
+    try:
+        size = wintypes.DWORD(1024)
+        name = ctypes.create_unicode_buffer(size.value)
+        return name.value if kernel.QueryFullProcessImageNameW(handle, 0, name, ctypes.byref(size)) else None
+    finally:
+        kernel.CloseHandle(handle)
+
+
+def _started():
+    """Quello che _remember ha salvato: (pid, programma), oppure (None, None)."""
+    try:
+        with open(_pid_file()) as f:
+            data = json.load(f)
+        return int(data["pid"]), data["exe"]
+    except Exception:
+        return None, None
+
+
+def _same(path):
+    return os.path.normcase(os.path.realpath(path))
+
+
+def _our_pid():
+    """Pid del FlareSolverr avviato da S4Me, se e ancora aperto."""
+    pid, exe = _started()
+    running = _process_exe(pid) if pid else None
+    return pid if running and _same(running) == _same(exe) else None
+
+
+def _processes():
+    """Elenco (pid, pid di chi lo ha aperto, nome) dei programmi aperti."""
+    found = []
+    if not _system("windows"):
+        for name in os.listdir("/proc") if os.path.isdir("/proc") else []:
+            if name.isdigit():
+                found.append((int(name), 0, ""))
+        return found
+    import ctypes
+    from ctypes import wintypes
+
+    class Entry(ctypes.Structure):
+        _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("pid", wintypes.DWORD),
+                    ("heap", ctypes.c_size_t), ("module", wintypes.DWORD), ("threads", wintypes.DWORD),
+                    ("parent", wintypes.DWORD), ("priority", wintypes.LONG), ("flags", wintypes.DWORD),
+                    ("name", wintypes.WCHAR * 260)]
+    kernel = ctypes.WinDLL("kernel32")
+    kernel.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    kernel.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    kernel.Process32FirstW.argtypes = kernel.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(Entry)]
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    snapshot = kernel.CreateToolhelp32Snapshot(2, 0)
+    if snapshot in (None, ctypes.c_void_p(-1).value):
+        return found
+    try:
+        entry = Entry()
+        entry.dwSize = ctypes.sizeof(Entry)
+        more = kernel.Process32FirstW(snapshot, ctypes.byref(entry))
+        while more:
+            found.append((entry.pid, entry.parent, entry.name.lower()))
+            more = kernel.Process32NextW(snapshot, ctypes.byref(entry))
+    finally:
+        kernel.CloseHandle(snapshot)
+    return found
+
+
+def _orphans(exe, old_pid=None, detached=False):
+    """Pid dei browser rimasti senza il loro FlareSolverr. Se quel FlareSolverr e aperto li sta usando: nessuno.
+    Con detached si cercano invece quelli staccati da un FlareSolverr aperto: capita che Chromium si riapra da solo
+    con un altro processo, e FlareSolverr chiude solo il primo. Da usare quando nessun sito lo sta usando."""
+    folder = os.path.dirname(_same(exe))
+    inside = tuple(os.path.join(folder, name) + os.sep for name in ("_internal", "chrome"))
+    found, parents, running = [], {}, set()
+    for pid, parent, name in _processes():
+        parents[pid] = parent
+        if name and "chrome" not in name and name != _exe_name():
+            continue
+        path = _process_exe(pid)
+        path = _same(path) if path else ""
+        if path == _same(exe):
+            running.add(pid)
+        elif path.startswith(inside) or (old_pid and parent == old_pid and "chromedriver" in name):
+            found.append(pid)
+    if not running:
+        return found
+    if not detached or not _system("windows"):
+        return []
+
+    def belongs(pid):
+        for step in range(20):
+            if pid in running:
+                return True
+            pid = parents.get(pid)
+            if not pid:
+                return False
+        return True
+    return [pid for pid in found if not belongs(pid)]
+
+
+def close_detached():
+    """Nessun sito sta usando FlareSolverr: se S4Me lo ha avviato, chiude i browser che si e lasciato dietro."""
+    if _our_pid():
+        _close_orphans(_started()[1], detached=True)
+
+
+def _close_orphans(exe, old_pid=None, detached=False):
+    """Se FlareSolverr viene terminato da solo (un altro programma, la X della finestra) il suo browser resta aperto.
+    Chiude solo i programmi dentro la cartella di FlareSolverr, e il chromedriver aperto da quello terminato."""
+    try:
+        for attempt in range(5):
+            left = _orphans(exe, old_pid, detached)
+            if not left:
+                return
+            if _system("windows"):
+                command = ["taskkill", "/F"]
+                for pid in left:
+                    command += ["/PID", str(pid)]
+                subprocess.call(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                **_no_window())
+            else:
+                import signal
+                for pid in left:
+                    try:
+                        os.kill(pid, signal.SIGTERM)
+                    except OSError:
+                        pass  # si e chiuso da solo
+            logger.info("S4Me: FlareSolverr, chiusi %d processi del browser rimasti aperti" % len(left))
+            time.sleep(0.3)  # mentre si chiude il browser puo aprire un altro processo: si ricontrolla
+    except Exception as e:
+        logger.error("S4Me: FlareSolverr, pulizia del browser non riuscita: %s" % e)
+
+
+def started_by_us():
+    return _our_pid() is not None
+
+
+def stop_ours():
+    """Chiude FlareSolverr, e il browser che ha aperto, solo se lo ha avviato S4Me."""
+    if not os.path.isfile(_pid_file()):
+        return
+    old_pid, exe = _started()
+    try:
+        pid = _our_pid()
+        if pid:
+            if _system("windows"):
+                subprocess.call(["taskkill", "/PID", str(pid), "/T", "/F"], stdin=subprocess.PIPE,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, **_no_window())
+            else:
+                import signal
+                os.killpg(pid, signal.SIGTERM)
+            limit = time.time() + 3
+            while _process_exe(pid) and time.time() < limit:
+                time.sleep(0.1)
+            logger.info("S4Me: FlareSolverr chiuso")
+    except Exception as e:
+        logger.error("S4Me: FlareSolverr, chiusura non riuscita: %s" % e)
+    if exe:
+        _close_orphans(exe, old_pid)
+    try:
+        os.remove(_pid_file())
+    except Exception:
+        pass
+
+
+def start_with_kodi(lost=False):
+    """All'apertura di Kodi: avvia FlareSolverr se e scelto nelle impostazioni ed e gia su questo PC.
+    Qui non si propone di scaricarlo: lo fa ensure_running quando un sito lo richiede.
+    lost: era installato ed e sparito, per esempio cancellato a mano o su un disco scollegato."""
+    try:
+        from core import s4me_assistant
+        url = s4me_assistant.get_flaresolverr_url()
+        if not _supported() or not s4me_assistant.is_enabled() or s4me_assistant.get_cf_method() == "app" \
+                or not _is_this_pc(urlparse(url).hostname):
+            return
+        with _lock:
+            if _is_running(url):
+                return
+            if is_installed():
+                _start(url, quiet=True)
+            elif lost:
+                logger.info("S4Me: FlareSolverr non trovato in %s" % _chosen_dir())
+                _notify("Non si trova più in %s. Puoi reinstallarlo dalle impostazioni di S4Me" % _chosen_dir(), 10000)
+    except Exception:
+        import traceback
+        logger.error(traceback.format_exc())
+
+
+def _start(url, quiet=False):
+    """Avvia FlareSolverr (su Windows con o senza finestra) e aspetta che risponda."""
     parsed = urlparse(url)
-    if kind() == DOCKER:
+    exe = exe_path()
+    if not exe:
         if not _start_docker(parsed):
             _notify("Il contenitore Docker non si avvia", 8000)
             return False
-        return _wait_ready(url, None, "docker logs %s" % DOCKER_NAME)
-    exe = exe_path()
+        return _wait_ready(url, None, "docker logs", quiet)
+    log_file = os.path.join(config.get_data_path(), "flaresolverr.log")
+    # _our_pid: lo sta gia avviando il servizio insieme a Kodi, basta aspettare
+    visible = not _our_pid() and kind() == WINDOWS and _show_window()
+    if _our_pid():
+        return _wait_ready(url, None, log_file, quiet)
+    _close_orphans(exe, _started()[0])
     env = dict(os.environ)
     # Con il PC in italiano FlareSolverr non riconosce la challenge: serve LANG con il trattino
     env["LANG"] = "en-US"
     env["PORT"] = str(parsed.port or 8191)
     # in locale non apre porte verso la rete (e Windows non chiede il permesso del firewall)
     env["HOST"] = "127.0.0.1" if parsed.hostname in ("127.0.0.1", "localhost") else "0.0.0.0"
-    env["LOG_FILE"] = os.path.join(_base_dir(), "flaresolverr.log")
+    env["LOG_FILE"] = log_file
     env = dict((str(k), str(v)) for k, v in env.items())
 
     try:
         if kind() == WINDOWS:
             startupinfo = subprocess.STARTUPINFO()
             startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-            startupinfo.wShowWindow = 7  # ridotto a icona senza togliere il primo piano a Kodi
+            # 0 = nascosta, 7 = ridotta a icona senza togliere il primo piano a Kodi
+            startupinfo.wShowWindow = 7 if visible else 0
             process = subprocess.Popen([exe], cwd=os.path.dirname(exe), env=env, startupinfo=startupinfo,
                                        creationflags=0x00000010)  # CREATE_NEW_CONSOLE
         else:
@@ -373,13 +765,15 @@ def _start(url):
                                            stderr=nothing, close_fds=True, preexec_fn=os.setsid)
     except Exception as e:
         logger.error("S4Me: FlareSolverr, avvio fallito: %s" % e)
-        _notify("Avvio non riuscito: %s" % e, 8000)
+        show_problem("FlareSolverr non si avvia: %s" % e, quiet)
         return False
-    return _wait_ready(url, process, env["LOG_FILE"])
+    _remember(process.pid, exe)
+    return _wait_ready(url, process, env["LOG_FILE"], quiet)
 
 
-def _wait_ready(url, process, log_file):
-    _notify("Avvio in corso...")
+def _wait_ready(url, process, log_file, quiet=False):
+    if not quiet:
+        _notify("Avvio in corso...")
     monitor = xbmc.Monitor()
     limit = time.time() + START_TIMEOUT
     while time.time() < limit:
@@ -388,8 +782,14 @@ def _wait_ready(url, process, log_file):
             return True
         if (process and process.poll() is not None) or monitor.waitForAbort(1):
             break
+    if monitor.abortRequested():
+        return False
     logger.error("S4Me: FlareSolverr non risponde dopo l'avvio (log: %s)" % log_file)
-    _notify("Non si è avviato, guarda %s" % os.path.basename(log_file), 8000)
+    if exe_path():
+        show_problem("FlareSolverr si è chiuso subito dopo l'avvio." if process and process.poll() is not None
+                     else "FlareSolverr è partito ma non risponde.", quiet)
+    else:
+        _notify("Il contenitore Docker non risponde", 8000)
     return False
 
 
@@ -409,53 +809,169 @@ def ensure_running(url):
             if window.getProperty(PROP_DECLINED):
                 logger.info("S4Me: FlareSolverr non scaricato, rifiutato in questa sessione di Kodi")
                 return
+            if time.time() - float(window.getProperty(PROP_FAILED) or 0) < FAILED_PAUSE:
+                logger.info("S4Me: FlareSolverr, download appena fallito, non lo ripropongo subito")
+                return
             logger.info("S4Me: FlareSolverr non scaricato, chiedo il permesso")
             # senza risposta entro 30 secondi vale "No": la ricerca non resta in attesa
+            lost = "" if kind() == DOCKER or _default_dir() else "FlareSolverr non si trova in %s.\n" % _chosen_dir()
             choice = xbmcgui.Dialog().yesnocustom(
                 "Verifica Cloudflare",
-                "Alcuni siti chiedono una verifica. Puoi scaricare FlareSolverr su questo PC (%s) "
-                "oppure usare l'app S4Me Assistant su un telefono o una Fire Stick." % SIZES[kind()],
-                customlabel="Usa l'app", nolabel="Non ora", yeslabel="Scarica", autoclose=30000)
+                lost + "Alcuni siti chiedono una verifica. Puoi usare FlareSolverr su questo PC (%s; se lo hai gia, scegli la "
+                "sua cartella) oppure l'app S4Me Assistant su un telefono o una Fire Stick." % SIZES[kind()],
+                customlabel="Usa l'app", nolabel="Non ora", yeslabel="FlareSolverr", autoclose=30000)
             if choice == 2 and _use_app_instead():
                 return
-            if choice != 1 or not (kind() == DOCKER or choose_folder()) or not download():
-                logger.info("S4Me: FlareSolverr, scaricamento rifiutato o non riuscito")
+            if choice != 1 or not (kind() == DOCKER or choose_folder()):
+                logger.info("S4Me: FlareSolverr, scaricamento rifiutato")
                 window.setProperty(PROP_DECLINED, "1")
+                return
+            if not (exe_path() or download()):
+                window.setProperty(PROP_FAILED, str(time.time()))
                 return
         _start(url)
 
 
+def _forget():
+    """L'utente ha scelto di nuovo: i rifiuti e gli errori di prima non valgono piu."""
+    window = xbmcgui.Window(10000)
+    for name in (PROP_DECLINED, PROP_FAILED, PROP_PROBLEM):
+        window.clearProperty(name)
+
+
 def download_from_settings():
-    """Pulsante nelle impostazioni."""
+    """Riga "Installa FlareSolverr". Funziona qualunque cartella sia salvata, anche se non esiste piu."""
     if not _supported():
         xbmcgui.Dialog().ok(TITLE, NO_XVFB if _linux_x64() else
                             "Il download è per Windows e Linux a 64 bit. Su Raspberry, altri ARM e Mac serve Docker.\n"
                             "Su Fire Stick e Android usa S4Me Assistant oppure l'indirizzo di un FlareSolverr "
                             "su un altro computer.")
         return
-    if is_installed() and not xbmcgui.Dialog().yesno(TITLE, "FlareSolverr è già scaricato. Lo scarico di nuovo?\n"
-                                                    "Se e aperto, chiudilo prima."):
+    _forget()
+    if kind() == DOCKER:
+        if xbmcgui.Dialog().yesno(TITLE, "Scarico l'immagine Docker (%s)?" % SIZES[DOCKER]) and download():
+            _ready()
         return
-    if (kind() == DOCKER or choose_folder()) and download():
-        xbmcgui.Window(10000).clearProperty(PROP_DECLINED)
-        xbmcgui.Dialog().ok(TITLE, "FlareSolverr è pronto.\nSi avvia da solo quando serve.")
+    before = exe_path()
+    if before:
+        text = "FlareSolverr è in %s.\nLo scarico di nuovo nella stessa cartella?" % os.path.dirname(before)
+    else:
+        text = "FlareSolverr non si trova in %s.\n" % _chosen_dir()
+        if _nearest_dir(_chosen_dir()):
+            text += "Lo scarico in %s?" % _base_dir()
+        else:
+            text += "Quel disco non c'è: lo scarico nella cartella di S4Me?"
+    # 1 = scarica, 2 = altra cartella
+    choice = xbmcgui.Dialog().yesnocustom(TITLE, "%s\nServono %s." % (text, SIZES[kind()]), customlabel="Altra cartella",
+                                          nolabel="Annulla", yeslabel="Scarica")
+    if choice == 2:
+        if not choose_folder():
+            return
+        if exe_path() and exe_path() != before:
+            _found()
+            return
+    elif choice != 1:
+        return
+    elif not _nearest_dir(_chosen_dir()):
+        _set_dir(config.get_data_path())
+    if download():
+        _ready()
 
 
-def folder_changed():
-    """Scelta una nuova cartella nelle impostazioni: se FlareSolverr non c'e, offre di scaricarlo li."""
-    chosen = (config.get_setting("s4me_flaresolverr_dir", default="") or "").strip()
-    if not chosen or os.path.normpath(chosen) == os.path.normpath(config.get_data_path()):
-        return  # cartella predefinita: il download si propone da solo alla prima ricerca che lo richiede
+def _remove(folder):
+    """Elimina solo i file di FlareSolverr; le cartelle se ne vanno solo se restano vuote. Alza un errore, senza aver
+    toccato niente, se il programma e aperto."""
+    exe, internal = os.path.join(folder, _exe_name()), os.path.join(folder, "_internal")
+    old = internal + ".s4me_old"
+    shutil.rmtree(old, ignore_errors=True)
+    limit = time.time() + 15
+    while True:
+        try:
+            os.rename(internal, old)  # con il programma aperto non riesce
+            try:
+                os.remove(exe)
+            except Exception:
+                os.rename(old, internal)
+                raise
+            break
+        except Exception:
+            if time.time() > limit:
+                raise
+            time.sleep(0.5)  # appena chiuso: il sistema sta ancora liberando i file
+    shutil.rmtree(old, ignore_errors=True)
+    log = os.path.join(folder, "flaresolverr.log")
+    if os.path.isfile(log):
+        os.remove(log)
+    while os.path.basename(folder).lower() in ("flaresolverr", ASSETS[kind()].split(".")[0]) and not os.listdir(folder):
+        os.rmdir(folder)
+        folder = os.path.dirname(folder)
+
+
+def remove_from_settings():
+    """Riga "Rimuovi FlareSolverr"."""
+    exe = exe_path()
+    if not exe:
+        sync_settings()
+        xbmcgui.Dialog().ok(TITLE, "FlareSolverr non si trova in %s.\nNon c'è niente da rimuovere." % _chosen_dir())
+        return
+    folder = os.path.dirname(exe)
+    if not os.path.isdir(os.path.join(folder, "_internal", "chrome")):
+        xbmcgui.Dialog().ok(TITLE, "Questa versione va cancellata a mano. Si trova in %s" % folder)
+        return
+    if not xbmcgui.Dialog().yesno(TITLE, "Elimino FlareSolverr da %s?\nGli altri file nella cartella restano. Puoi "
+                                         "reinstallarlo quando vuoi." % folder):
+        return
+    with _lock:
+        stop_ours()
+        try:
+            _remove(folder)
+        except Exception as e:
+            logger.error("S4Me: FlareSolverr, rimozione non riuscita: %s" % e)
+            sync_settings()
+            xbmcgui.Dialog().ok(TITLE, "Rimozione non riuscita. Se FlareSolverr è aperto, chiudilo e riprova.\n%s" % e)
+            return
+        sync_settings()
+    _forget()
+    logger.info("S4Me: FlareSolverr rimosso da %s" % folder)
+    xbmcgui.Dialog().ok(TITLE, "FlareSolverr è stato rimosso.")
+
+
+def _ready():
+    """Appena installato: si avvia subito, senza aspettare la prossima apertura di Kodi."""
+    _forget()
+    start_with_kodi()
+    xbmcgui.Dialog().ok(TITLE, "FlareSolverr è pronto.\nSi avvia da solo insieme a Kodi.")
+
+
+def _found():
+    _forget()
+    sync_settings()
+    logger.info("S4Me: FlareSolverr trovato in %s" % exe_path())
+    start_with_kodi()
+    xbmcgui.Dialog().ok(TITLE, "Trovato in %s\nSi avvia da solo insieme a Kodi." % os.path.dirname(exe_path()))
+
+
+def folder_changed(previous=""):
+    """Scelta una nuova cartella nelle impostazioni: se FlareSolverr c'e lo si usa, altrimenti offre di scaricarlo li."""
+    if not previous and _default_dir():
+        return  # la cartella predefinita l'ha scritta il servizio, non l'utente
     window = xbmcgui.Window(10000)
-    if window.getProperty(PROP_CHOSEN):
-        window.clearProperty(PROP_CHOSEN)
+    ours = window.getProperty(PROP_CHOSEN)
+    window.clearProperty(PROP_CHOSEN)
+    if ours and ours == os.path.normpath(_chosen_dir()):
         return
+    _forget()
     if kind() is None and _linux_x64():
         xbmcgui.Dialog().ok(TITLE, NO_XVFB)
         return
-    if not uses_folder() or is_installed():
+    if not uses_folder():
+        return
+    from core import s4me_assistant
+    if _default_dir() and (not s4me_assistant.is_enabled() or s4me_assistant.get_cf_method() == "app"):
+        return  # tornati ai valori predefiniti, senza FlareSolverr: niente da proporre
+    if exe_path():
+        _found()
         return
     if xbmcgui.Dialog().yesno(TITLE, "FlareSolverr non è in questa cartella (%s).\nLo scarico adesso?" % SIZES[kind()]):
         if download():
-            xbmcgui.Window(10000).clearProperty(PROP_DECLINED)
-            xbmcgui.Dialog().ok(TITLE, "FlareSolverr è pronto.\nSi avvia da solo quando serve.")
+            _ready()
