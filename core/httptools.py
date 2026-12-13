@@ -388,7 +388,17 @@ def downloadpage(url, **opt):
 
     session.verify = opt.get('verify', True)
 
-    if opt.get('cookies', True):
+    usa_cookie = opt.get('cookies', True)
+    if not usa_cookie:
+        # anche chi chiede di non usare i cookie (es. Trakt) deve mandare quelli della verifica Cloudflare superata
+        # con l'app o FlareSolverr: senza, dopo la verifica il sito rifiuterebbe ancora la richiesta.
+        # I cookie si leggono soltanto: per queste richieste il file dei cookie non si riscrive
+        try:
+            from core import s4me_assistant
+            usa_cookie = s4me_assistant.is_enabled() and s4me_assistant.has_resolved_cookies(domain)
+        except Exception:
+            usa_cookie = False
+    if usa_cookie:
         session.cookies = cj
     session.headers.update(req_headers)
 

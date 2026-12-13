@@ -191,4 +191,14 @@ def get_video_url(page_url, premium=False, user="", password="", video_password=
     hls_url = _build_hls_url(m.group(1), token, wp_data, page_url)
     logger.info("vixsrc: HLS finale -> %s" % hls_url)
 
+    # I server video di VixSrc a volte rispondono lentamente a ogni richiesta e il video si ferma di continuo:
+    # un proxy locale scarica in anticipo e in parallelo i pezzi successivi. Se non parte, indirizzo diretto.
+    try:
+        from core import hls_anticipo
+        locale = hls_anticipo.avvia(hls_url, {'User-Agent': _get_headers()['User-Agent'], 'Referer': _BASE + '/'})
+        if locale:
+            return [['hls [VixSrc]', locale]]
+    except Exception as e:
+        logger.error("vixsrc: proxy non disponibile - %s" % e)
+
     return [['hls [VixSrc]', hls_url]]

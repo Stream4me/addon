@@ -28,4 +28,9 @@ from platformcode import launcher
 if sys.argv[2] == "":
     launcher.start()
 
-launcher.run()
+try:
+    launcher.run()
+finally:
+    # i thread rimasti (archivio, proxy locale) devono finire con lo script, altrimenti Kodi li aspetta per sempre
+    from core import script_ended
+    script_ended()

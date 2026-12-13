@@ -32,6 +32,9 @@ _RE_TMDB = re.compile(r'/(\d+)-[^/]*$')
 _RE_CHUNK = re.compile(r'self\.__next_f\.push\(\[1,"(.*?)"\]\)</script>', re.S)
 _RE_VDX = re.compile(r'"(?:src|embedUrl|player)":"(https://v\.vidxgo\.co/[A-Za-z0-9]+)"')
 _RE_EPISODIO = re.compile(r'href="/guarda/[^"/]+/(\d+)-(\d+)"')
+# la pagina elenca solo gli episodi della prima stagione: le altre il sito le chiede a /api/episodi
+_RE_MEDIA = re.compile(r'"mediaId":(\d+)')
+_RE_NUM_STAGIONE = re.compile(r'"season_number":(\d+)')
 
 
 @support.menu
@@ -173,19 +176,30 @@ def episodios(item):
     vdx = _RE_VDX.search(testo)
     titolo = item.contentSerieName or item.fulltitle
     itemlist = []
-    for stagione, episodio in sorted(set((int(s), int(e)) for s, e in _RE_EPISODIO.findall(testo))):
-        itemlist.append(item.clone(action='findvideos',
-                                   contentType='episode',
-                                   title=support.typo('%dx%02d' % (stagione, episodio), 'bold'),
-                                   contentSerieName=titolo,
-                                   contentSeason=stagione,
-                                   contentEpisodeNumber=episodio,
-                                   season=stagione,
-                                   episode=episodio,
-                                   vdx=vdx.group(1) if vdx else ''))
+    elenco = episodi_api(testo)
+    if not elenco:
+        elenco = [(s, e, None) for s, e in sorted(set((int(s), int(e)) for s, e in _RE_EPISODIO.findall(testo)))]
+    for stagione, episodio, dati in elenco:
+        ep = item.clone(action='findvideos',
+                        contentType='episode',
+                        title=support.typo('%dx%02d' % (stagione, episodio), 'bold'),
+                        contentSerieName=titolo,
+                        contentSeason=stagione,
+                        contentEpisodeNumber=episodio,
+                        season=stagione,
+                        episode=episodio,
+                        vdx=vdx.group(1) if vdx else '')
+        if dati:
+            if dati.get('name'):
+                ep.title = support.typo('%dx%02d - %s' % (stagione, episodio, dati['name']), 'bold')
+            if dati.get('overview'):
+                ep.infoLabels['plot'] = dati['overview']
+            if dati.get('foto'):
+                ep.thumbnail = dati['foto']
+        itemlist.append(ep)
     if not itemlist:
         logger.error('guardaseriecam: episodi non trovati in ' + item.url)
-    elif not support.stackCheck(['add_tvshow', 'get_newest']):
+    elif not item.solo_elenco and not support.stackCheck(['add_tvshow', 'get_newest']):
         # il sito non ha i nomi degli episodi: si chiedono sempre a TMDB (nome, trama, immagine)
         support.tmdb.set_infoLabels_itemlist(itemlist, seekTmdb=True)
         for ep in itemlist:
@@ -203,10 +217,42 @@ def episodios(item):
     return itemlist
 
 
+def episodi_api(testo):
+    # [(stagione, episodio, dati)] di tutte le stagioni da /api/episodi?m=<mediaId>&s=<stagione>, come fa il
+    # menu delle stagioni del sito. Solo gli episodi disponibili (stream_available)
+    media = _RE_MEDIA.search(testo)
+    inizio = testo.find('"stagioni":[{')
+    if not media or inizio < 0:
+        return []
+    numeri = sorted(set(int(n) for n in _RE_NUM_STAGIONE.findall(testo[inizio:inizio + 20000])))
+    if not numeri:
+        return []
+    from concurrent.futures import ThreadPoolExecutor
+
+    def stagione(numero):
+        return api('/api/episodi?m=%s&s=%d' % (media.group(1), numero)).get('episodi') or []
+
+    elenco = []
+    with ThreadPoolExecutor(max_workers=min(8, len(numeri))) as pool:
+        for episodi in pool.map(stagione, numeri):
+            for e in episodi:
+                if e.get('stream_available') == 0:
+                    continue
+                try:
+                    elenco.append((int(e['season_number']), int(e['episode_number']), e))
+                except (KeyError, TypeError, ValueError):
+                    pass
+    return sorted(elenco, key=lambda x: (x[0], x[1]))
+
+
 # ------------------------------ video ------------------------------
 
 def findvideos(item):
     logger.debug()
+    # UpNext: avvio senza finestre se la richiesta arriva da UpNext, e segnale per l'episodio successivo
+    from platformcode import upnext
+    upnext.da_upnext(item)
+    upnext.avvia(item)
     vdx = item.vdx
     if not vdx and item.url:
         trovato = _RE_VDX.search(pagina_titolo(item.url))

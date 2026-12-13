@@ -136,7 +136,7 @@ def _resolve(domain):
     parts = d.split('.')
     if len(parts) == 4 and all(p.isdigit() and 0 <= int(p) <= 255 for p in parts):
         return d                                   # IPv4 letterale
-    cache = db['dnscache'].get(domain, {})
+    cache = _cache_get(domain)
     ip = None
     if type(cache) != dict or (cache.get('datetime') and
                                current_date - cache.get('datetime') > datetime.timedelta(hours=1)):
@@ -178,14 +178,33 @@ def _resolve(domain):
     return ip
 
 
+def _cache_get(domain):
+    # Alla fine di ogni azione il launcher chiude il database (db.close). Un thread che in quell'istante sta usando
+    # la cache (es. l'invio a Trakt dopo lo stop) trova la tabella gia chiusa: si riprova una volta,
+    # db['dnscache'] riapre la tabella
+    for tentativo in range(2):
+        try:
+            return db['dnscache'].get(domain, {})
+        except Exception:
+            if tentativo:
+                logger.error('cache DNS non leggibile per ' + domain)
+    return {}
+
+
 def write_to_cache(domain, ip):
-    db['dnscache'][domain] = {'ip': ip, 'datetime': current_date}
+    for tentativo in range(2):
+        try:
+            db['dnscache'][domain] = {'ip': ip, 'datetime': current_date}
+            return
+        except Exception:
+            if tentativo:
+                logger.error('cache DNS non scrivibile per ' + domain)
 
 
 def flush(domain):
     try:
         del db['dnscache'][domain]
-    except KeyError:
+    except Exception:              # voce assente, o tabella appena chiusa dal launcher
         pass
 
 

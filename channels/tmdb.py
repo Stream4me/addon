@@ -1291,6 +1291,8 @@ def episodios(item):
         return itemlist
     if not libreria:
         _senza_durata_a_destra()  # il tmdb di S4Me aggiunge la durata agli episodi: a destra non deve comparire
+        # episodi gia visti (anche da altri canali), come negli altri canali
+        support.check_trakt(itemlist)
     return itemlist
 
 
@@ -1608,11 +1610,6 @@ def _server_validi(server):
     return validi
 
 
-def _pulisci(titolo):
-    import re
-    return re.sub(r'\[/?COLOR[^\]]*\]', '', titolo or '')
-
-
 # UpNext: avviso e passaggio automatico all'episodio successivo
 
 def _episodio_upnext(item, nome, stagione, episodio, dati):
@@ -1643,27 +1640,9 @@ def _prossimo_episodio(otmdb, stagione, episodio):
     return corrente, None, None
 
 
-def _sta_andando(player, nome, stagione, episodio):
-    # il video in riproduzione e proprio questo episodio di questa serie? (stagione, episodio e titolo della serie)
-    try:
-        if not player.isPlayingVideo():
-            return False
-        tag = player.getVideoInfoTag()
-        if int(tag.getSeason()) != int(stagione) or int(tag.getEpisode()) != int(episodio):
-            return False
-        serie = (tag.getTVShowTitle() or '').lower().strip()
-        atteso = _pulisci(nome or '').lower().strip()
-        return not serie or not atteso or serie in atteso or atteso in serie
-    except Exception:
-        # se Kodi non da i dati si manda il segnale come prima, ma solo se il video non si e' fermato nel frattempo
-        return player.isPlayingVideo()
-
-
 def _invia_upnext(item):
     # attende che la riproduzione sia partita e manda a UpNext episodio corrente e successivo.
     # Il segnale va dopo l'avvio del video: se arrivasse prima, gli eventi del player lo cancellerebbero.
-    import json
-    import base64
     import xbmc
     try:
         if not xbmc.getCondVisibility('System.AddonIsEnabled(service.upnext)'):
@@ -1684,41 +1663,16 @@ def _invia_upnext(item):
         dati = {'current_video': _episodio_upnext(item, nome, stagione, episodio, corrente),
                 'next_video': _episodio_upnext(item, nome, ns, prossimo['episode_number'], prossimo),
                 'play_url': 'plugin://plugin.video.s4me/?' + successivo.tourl()}
-        # attesa: video in riproduzione e gia avviato (massimo 3 minuti)
-        monitor = xbmc.Monitor()
-        player = xbmc.Player()
         # ogni richiesta ha un suo contrassegno: se ne parte un'altra, questa attesa finisce (altrimenti il segnale di una
         # serie arriverebbe mentre si guarda un'altra serie)
         import xbmcgui
-        finestra = xbmcgui.Window(10000)
+        from platformcode import upnext
         contrassegno = '%s-%s-%s' % (id_serie, stagione, episodio) + str(time.time())
-        finestra.setProperty('tmdb_upnext', contrassegno)
-        limite = time.time() + 180
-        while not monitor.abortRequested() and time.time() < limite:
-            if finestra.getProperty('tmdb_upnext') != contrassegno:
-                logger.info('tmdb: upnext, partita un\'altra richiesta, segnale non inviato')
-                return
-            try:
-                if player.isPlayingVideo() and player.getTime() > 3 and _sta_andando(player, nome, stagione, episodio):
-                    break
-            except Exception:
-                pass
-            monitor.waitForAbort(1)
-        else:
-            logger.info('tmdb: upnext, riproduzione non partita, segnale non inviato')
-            return
-        # il controllo si ripete dopo ogni attesa: il video puo essere fermato anche negli ultimi secondi
-        for _ in range(2):
-            if monitor.waitForAbort(3):
-                return
-            if finestra.getProperty('tmdb_upnext') != contrassegno or not _sta_andando(player, nome, stagione, episodio):
-                logger.info('tmdb: upnext, il video in riproduzione non e piu questo, segnale non inviato')
-                return
-        codificato = base64.b64encode(json.dumps(dati).encode('utf-8')).decode('ascii')
-        xbmc.executeJSONRPC(json.dumps({'jsonrpc': '2.0', 'id': 1, 'method': 'JSONRPC.NotifyAll',
-                                        'params': {'sender': 'plugin.video.s4me.SIGNAL', 'message': 'upnext_data',
-                                                   'data': [codificato]}}))
-        logger.info('tmdb: upnext, inviato il segnale per %dx%02d' % (ns, prossimo['episode_number']))
+        xbmcgui.Window(10000).setProperty(upnext.PROPRIETA, contrassegno)
+        # come negli altri canali il segnale si ripete (all'avvio, dopo 20 e 40 secondi e dopo ogni salto nel video):
+        # UpNext dopo un salto rifa' la sua ricerca dell'episodio successivo e, con l'integrazione di TMDb Helper
+        # attiva, i suoi dati sostituirebbero i nostri e il prossimo episodio partirebbe da un lettore di TMDb Helper
+        upnext.manda(dati, nome, stagione, episodio, contrassegno, 'tmdb', '%dx%02d' % (ns, prossimo['episode_number']))
     except Exception:
         import traceback
         logger.error('tmdb: upnext non riuscito\n%s' % traceback.format_exc())

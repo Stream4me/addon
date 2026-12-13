@@ -827,8 +827,13 @@ def get_saved_searches():
                      search_text=saved_search_item.split('{}')[0],
                      text=saved_search_item.split('{}')[0],
                      mode='all',
+                     # la ricerca globale e' una finestra: come cartella Kodi la riaprirebbe a ogni Indietro
+                     folder=not config.get_setting('new_search'),
                      thumbnail=get_thumb('search.png')))
         else:
-            saved_searches_list.append(Item().fromjson(json.dumps(saved_search_item)))
+            saved_item = Item().fromjson(json.dumps(saved_search_item))
+            if saved_item.channel == 'globalsearch':
+                saved_item.folder = False
+            saved_searches_list.append(saved_item)
 
     return saved_searches_list

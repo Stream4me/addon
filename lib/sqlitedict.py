@@ -34,7 +34,7 @@ import logging
 import time
 import traceback
 
-from threading import Thread
+from threading import Thread, Event
 
 __version__ = '1.7.0.dev0'
 
@@ -82,9 +82,9 @@ except ImportError:
     from UserDict import DictMixin as DictClass
 
 try:
-    from queue import Queue
+    from queue import Queue, Empty
 except ImportError:
-    from Queue import Queue
+    from Queue import Queue, Empty
 
 
 logger = logging.getLogger(__name__)
@@ -392,6 +392,10 @@ if major_version == 2:
     del SqliteDict.__bool__  # not needed and confusing
 
 
+# S4Me: attivo quando lo script e' finito, i thread ancora aperti si chiudono appena non hanno piu richieste
+script_ended = Event()
+
+
 class SqliteMultithread(Thread):
     """
     Wrap sqlite connection in a way that allows concurrent requests from multiple threads.
@@ -441,7 +445,15 @@ class SqliteMultithread(Thread):
 
         res = None
         while True:
-            req, arg, res, outer_stack = self.reqs.get()
+            # S4Me: attesa a tempo. Con un'attesa senza limite il thread non riceve la richiesta di
+            # Kodi di fermarsi, e Kodi resta bloccato in chiusura ad aspettarlo
+            try:
+                req, arg, res, outer_stack = self.reqs.get(timeout=1)
+            except Empty:
+                if script_ended.is_set():
+                    conn.close()
+                    return
+                continue
             if req == '--close--':
                 assert res, ('--close-- without return queue', res)
                 break
@@ -549,7 +561,14 @@ class SqliteMultithread(Thread):
         res = Queue()  # results of the select will appear as items in this queue
         self.execute(req, arg, res)
         while True:
-            rec = res.get()
+            # S4Me: se il thread dell'archivio e' stato fermato (Kodi che esce) la risposta non arriva piu
+            alive = self.is_alive()
+            try:
+                rec = res.get(timeout=1 if alive else 0.05)
+            except Empty:
+                if alive:
+                    continue
+                raise RuntimeError('sqlitedict: archivio chiuso, nessuna risposta')
             self.check_raise_error()
             if rec == '--no more--':
                 break

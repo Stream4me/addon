@@ -34,6 +34,12 @@ _RE_CHUNK = re.compile(r'self\.__next_f\.push\(\[1,"(.*?)"\]\)</script>', re.S)
 _RE_VDX = re.compile(r'"(?:src|embedUrl)":"(https://v\.vidxgo\.co/[A-Za-z0-9]+)"')
 _RE_VIX_FILM = re.compile(r'"film":"(https://vixsrc\.to/movie/[^"?]+)')
 _RE_VIX_TV = re.compile(r'"base":"(https://vixsrc\.to/tv/[^"/?]+)"')
+# player principale del sito ("vgl:<id>"): stagioni ed episodi sono solo nel menu del player vidxgo
+_RE_VGL = re.compile(r'"src":"vgl:(\d+)"')
+# da dicembre 2026 la pagina non ha piu' "vgl:<id>": lo stesso numero e' nel meta "mid"
+_RE_MID = re.compile(r'<meta name="mid" content="(\d+)"')
+_RE_VGL_STAGIONE = re.compile(r'class="ep-season-tab[^"]*"\s+data-season="(\d+)"')
+_RE_VGL_EPISODIO = re.compile(r'class="ep-item[^"]*"\s+href="/([A-Za-z0-9]+)/(\d+)/(\d+)">(.*?)</a>', re.S)
 
 
 @support.menu
@@ -169,21 +175,40 @@ def episodios(item):
     vix = _RE_VIX_TV.search(testo)
     titolo = item.contentSerieName or item.fulltitle
     itemlist = []
-    for stagione, episodi in stagioni(testo):
-        for episodio in episodi:
-            itemlist.append(item.clone(action='findvideos',
-                                       contentType='episode',
-                                       title=support.typo('%dx%02d' % (stagione, episodio), 'bold'),
-                                       contentSerieName=titolo,
-                                       contentSeason=stagione,
-                                       contentEpisodeNumber=episodio,
-                                       season=stagione,
-                                       episode=episodio,
-                                       vdx=vdx.group(1) if vdx else '',
-                                       vix=vix.group(1) if vix else ''))
+    vdx = vdx.group(1) if vdx else ''
+    elenco = [(s, e, None) for s, episodi in stagioni(testo) for e in episodi]
+    if not elenco and vdx:
+        # elenco da AltadefinizioneX: nessuna richiesta a vidxgo, che dopo poche aperture smette di dare i video
+        from core import elenco_adx
+        elenco = elenco_adx.episodi(titolo, vdx.rstrip('/').rsplit('/', 1)[-1])
+    if not elenco:
+        # niente elenco di VixSrc: episodi dal menu del player vidxgo del sito
+        vgl = _RE_VGL.search(testo) or _RE_MID.search(testo)
+        if vgl:
+            elenco, base = episodi_vgl(vgl.group(1))
+            vdx = vdx or base
+    for stagione, episodio, dati in elenco:
+        ep = item.clone(action='findvideos',
+                        contentType='episode',
+                        title=support.typo('%dx%02d' % (stagione, episodio), 'bold'),
+                        contentSerieName=titolo,
+                        contentSeason=stagione,
+                        contentEpisodeNumber=episodio,
+                        season=stagione,
+                        episode=episodio,
+                        vdx=vdx,
+                        vix=vix.group(1) if vix else '')
+        if dati:
+            if dati.get('nome'):
+                ep.title = support.typo('%dx%02d - %s' % (stagione, episodio, dati['nome']), 'bold')
+            if dati.get('trama'):
+                ep.infoLabels['plot'] = dati['trama']
+            if dati.get('immagine'):
+                ep.thumbnail = dati['immagine']
+        itemlist.append(ep)
     if not itemlist:
         logger.error('casacinema: stagioni non trovate in ' + item.url)
-    elif not support.stackCheck(['add_tvshow', 'get_newest']):
+    elif not item.solo_elenco and not support.stackCheck(['add_tvshow', 'get_newest']):
         # il sito non ha i nomi degli episodi: si chiedono sempre a TMDB (nome, trama, immagine)
         support.tmdb.set_infoLabels_itemlist(itemlist, seekTmdb=True)
         for ep in itemlist:
@@ -212,10 +237,94 @@ def stagioni(testo):
         return []
 
 
+def _inizio_player(url):
+    # Il server vidxgo manda la pagina del player molto lentamente (Dragon Ball: 340 KB in 24 s), ma l'elenco
+    # degli episodi sta nella prima parte e dopo ci sono solo script: si legge a pezzi fino alla fine dell'elenco
+    try:
+        from lib import requests
+        from core import resolverdns
+        # stessa connessione di httptools (DNS e cifrari di S4Me): con quella di requests vidxgo risponde 403
+        sessione = requests.session()
+        sessione.mount('https://', resolverdns.CipherSuiteAdapter(domain=support.urlparse.urlparse(url).netloc,
+                                                                  override_dns=config.get_setting('resolver_dns'),
+                                                                  ssl_ciphers=resolverdns.CIPHERS))
+        intestazioni = dict(httptools.default_headers)
+        intestazioni.update({'Referer': host + '/', 'Accept-Encoding': 'identity',
+                             'Sec-Fetch-Dest': 'iframe', 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Site': 'cross-site',
+                             'Upgrade-Insecure-Requests': '1'})
+        testo = ''
+        with sessione.get(url, headers=intestazioni, stream=True, timeout=20) as r:
+            if r.status_code != 200:
+                logger.info('casacinema: player vidxgo, risposta %d' % r.status_code)
+                return ''
+            for pezzo in r.iter_content(16384):
+                testo += pezzo.decode('utf-8', 'replace')
+                ultimo = testo.rfind('class="ep-item')
+                if ultimo > 0 and '<script' in testo[ultimo:]:
+                    break
+        return testo
+    except Exception as e:
+        logger.info('casacinema: lettura a pezzi del player non riuscita: %s' % e)
+        return ''
+
+
+def episodi_vgl(media_id):
+    # Il player vidxgo elenca le stagioni e gli episodi della stagione aperta: si apre la stagione 1,
+    # poi le altre in parallelo. Ritorna ([(stagione, episodio, dati)], indirizzo vidxgo della serie)
+    from concurrent.futures import ThreadPoolExecutor
+    from servers import vidxgo
+
+    def player(stagione):
+        url = api('/api/player?m=%s&s=%d&e=1' % (media_id, stagione)).get('url')
+        if not url:
+            return ''
+        if not re.search(r'/\d+/\d+/?$', url):
+            # l'API ora risponde con il player della serie senza stagione: si apre la stagione chiesta
+            url = url.rstrip('/') + '/%d/1' % stagione
+        pagina = _inizio_player(url)
+        if pagina:
+            return pagina
+        # stesse intestazioni del player aperto nella pagina del sito (iframe), come fa il server vidxgo
+        risposta = vidxgo._leggi_pagina(url, host + '/', timeout=30)
+        if risposta.code != 200:
+            logger.info('casacinema: player vidxgo stagione %d, risposta %s' % (stagione, str(risposta.code)[-80:]))
+        return risposta.data or ''
+
+    prima = player(1)
+    numeri = sorted(set(int(n) for n in _RE_VGL_STAGIONE.findall(prima))) or [1]
+    pagine = {1: prima}
+    altre = [n for n in numeri if n != 1]
+    if altre:
+        with ThreadPoolExecutor(max_workers=min(8, len(altre))) as pool:
+            for n, pagina in zip(altre, pool.map(player, altre)):
+                pagine[n] = pagina
+    elenco, base, visti = [], '', set()
+    for n in numeri:
+        for codice, stagione, episodio, blocco in _RE_VGL_EPISODIO.findall(pagine.get(n) or ''):
+            chiave = (int(stagione), int(episodio))
+            if chiave in visti:
+                continue
+            visti.add(chiave)
+            base = base or 'https://v.vidxgo.co/' + codice
+            nome = re.search(r'class="ep-name">(.*?)</div>', blocco, re.S)
+            trama = re.search(r'class="ep-plot">(.*?)</div>', blocco, re.S)
+            immagine = re.search(r'class="ep-thumb" src="([^"]+)"', blocco)
+            elenco.append(chiave + ({'nome': support.scrapertools.unescape(nome.group(1).strip()) if nome else '',
+                                     'trama': support.scrapertools.unescape(trama.group(1).strip()) if trama else '',
+                                     'immagine': immagine.group(1) if immagine else ''},))
+    if not elenco:
+        logger.error('casacinema: nessun episodio nel player vidxgo (media %s)' % media_id)
+    return sorted(elenco, key=lambda x: (x[0], x[1])), base
+
+
 # ------------------------------ video ------------------------------
 
 def findvideos(item):
     logger.debug()
+    # UpNext: avvio senza finestre se la richiesta arriva da UpNext, e segnale per l'episodio successivo
+    from platformcode import upnext
+    upnext.da_upnext(item)
+    upnext.avvia(item)
     vdx = item.vdx
     vix = item.vix
     if not (vdx or vix) and item.url:

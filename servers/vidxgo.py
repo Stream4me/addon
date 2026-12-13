@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 
-import base64, json, re, sys, threading, time, traceback, uuid
+import base64, json, re, threading, time, traceback, uuid
 import urllib.parse
 
 from core import httptools
@@ -45,6 +45,17 @@ _CACHE = {}  # path della playlist -> (istante, content-type, corpo riscritto)
 _STOP = {'thread': None}  # invio dello stop al sito ancora in corso
 _REFRESH_LOCK = threading.Lock()
 _SESSION = [None]
+
+# Scaricamento anticipato: mentre Kodi guarda un pezzo del video se ne preparano i successivi, alcuni
+# alla volta. Con un server lento a rispondere a ogni richiesta il video non resta senza scorta.
+ANTICIPO = 6           # pezzi preparati oltre quello chiesto da Kodi, per ciascuna playlist
+PARALLELI = 4          # scaricamenti anticipati contemporanei
+ATTESA_PEZZO = 16      # secondi di attesa di un pezzo in arrivo (Kodi rinuncia dopo 20)
+_SEQ = {}              # path del pezzo -> (path della playlist, posizione)
+_ORDINE = {}           # path della playlist -> path dei pezzi in ordine
+_ANT_LOCK = threading.Lock()
+_ANT_SEGNALE = threading.Condition(_ANT_LOCK)
+_ANT = {'cache': {}, 'in_corso': {}, 'coda': [], 'pos': {}, 'pronti': 0, 'attesi': 0}
 
 
 def _sessione():
@@ -109,18 +120,19 @@ def _send_heartbeat(pos, payload=None, timeout=RELAY_CONNECT_TIMEOUT + 1):
 
 def _custode(srv):
     """Un solo thread: heartbeat, rinnovo token e chiusura del proxy a fine riproduzione.
-    Attesa con time.sleep e nessuna altra API di Kodi oltre a isPlaying: il thread non deve tenere
+    Attesa con time.sleep e nessuna altra API di Kodi oltre a isPlaying e abortRequested: il thread non deve tenere
     occupato l'interprete mentre Kodi sonda l'URL appena chiuso."""
-    player = None
+    player = monitor = None
     try:
         import xbmc
         player = xbmc.Player()
+        monitor = xbmc.Monitor()
     except Exception:
         pass
     inizio = time.time()
     while _PROXY['server'] is srv:
         time.sleep(POLL)
-        if _PROXY['server'] is not srv:
+        if _PROXY['server'] is not srv or (monitor and monitor.abortRequested()):
             break
         if not _PROXY['richieste']:
             # Kodi non ha ancora chiesto nulla (puo' metterci diversi secondi ad aprire il file):
@@ -163,21 +175,19 @@ def _chiudi(srv):
         _PROXY['server'] = None
         _PROXY['port'] = 0
         _CACHE.clear()
+        _azzera_anticipo()
+    # da qui in poi rifiuto immediato a ogni richiesta, e poco dopo la porta si chiude (vedi core/hls_anticipo)
+    from core.hls_anticipo import chiudi_porta
+    chiudi_porta(srv)
 
     def giu():
         if stop:
             codice = _send_heartbeat(0, payload=stop, timeout=5)
             logger.info('vidxgo stop inviato al sito (%s)' % codice)
-        try:
-            srv.shutdown()
-            srv.server_close()
-        except Exception:
-            pass
 
-    t = threading.Thread(target=giu, daemon=True)
     if stop:
-        _STOP['thread'] = t
-    t.start()
+        _STOP['thread'] = threading.Thread(target=giu, daemon=True)
+        _STOP['thread'].start()
 
 
 _HOOK = {'fatto': False}
@@ -185,15 +195,12 @@ _HOOK = {'fatto': False}
 
 def _installa_aggancio():
     """Dopo lo stop il proxy locale non serve piu: lo si chiude prima di riaprire la finestra dei
-    server. Il ciclo del 'segna come visto' chiede a Kodi isPlaying senza pause: con una pausa in
-    Python puro (time.sleep) l'interprete resta libero e il proxy risponde alla sonda di fine
-    riproduzione. Non si toccano i file di S4Me."""
+    server. (La pausa del ciclo del 'segna come visto' ora e' in platformcode/xbmc_videolibrary.py.)"""
     if _HOOK['fatto']:
         return
     try:
         from platformcode import platformtools
         originale_finestra = platformtools.serverWindow
-        originale_in_riproduzione = platformtools.is_playing
 
         def serverWindow(item, *a, **k):
             if getattr(item, 'server', '') == 'vidxgo':
@@ -205,18 +212,7 @@ def _installa_aggancio():
                 t.join(6)
             return originale_finestra(item, *a, **k)
 
-        def is_playing():
-            # con Python 3.8 il nome del thread non contiene la funzione: si guarda chi chiama
-            try:
-                chiamante = sys._getframe(1).f_code.co_name
-            except Exception:
-                chiamante = ''
-            if chiamante == 'mark_as_watched_subThread' and _PROXY['server'] is not None:
-                time.sleep(0.5)
-            return originale_in_riproduzione()
-
         platformtools.serverWindow = serverWindow
-        platformtools.is_playing = is_playing
         _HOOK['fatto'] = True
     except Exception:
         logger.error('vidxgo: aggancio non attivato: ' + traceback.format_exc()[-200:])
@@ -245,6 +241,7 @@ def _riscrivi_m3u8(text, req_path, query):
         return u
 
     out = []
+    pezzi = []
     for riga in text.splitlines():
         s = riga.strip()
         if not s:
@@ -258,15 +255,104 @@ def _riscrivi_m3u8(text, req_path, query):
             s = re.sub(r'(URI=")([^"]+)(")', lambda m: m.group(1) + locale(m.group(2)) + m.group(3), s)
         else:
             s = locale(s)
+            percorso = s.partition('?')[0]
+            if not percorso.lower().endswith('.m3u8'):
+                pezzi.append(percorso)
         out.append(s)
     if totale:
         _PROXY['dur'] = totale
+    if pezzi:
+        with _ANT_LOCK:
+            _ORDINE[req_path] = pezzi
+            for i, percorso in enumerate(pezzi):
+                _SEQ[percorso] = (req_path, i)
     return '\n'.join(out) + '\n'
+
+
+def _nella_finestra(percorso):
+    pl, i = _SEQ.get(percorso, (None, -1))
+    pos = _ANT['pos'].get(pl)
+    return pos is not None and pos <= i <= pos + ANTICIPO
+
+
+def _scarica_pezzo(percorso):
+    url = _PROXY['base'] + percorso + (('?' + _PROXY['fresh_query']) if _PROXY['fresh_query'] else '')
+    r = _sessione().get(url, timeout=TIMEOUT_SEGMENTI)
+    if r.status_code in (403, 429) and _PROXY.get('embed_url') and time.time() - _PROXY['t0'] > REFRESH_GRACE:
+        if _refresh_token():
+            url = _PROXY['base'] + percorso + '?' + _PROXY['fresh_query']
+            r = _sessione().get(url, timeout=TIMEOUT_SEGMENTI)
+    if r.status_code != 200:
+        raise IOError('HTTP %d' % r.status_code)
+    return r.content, r.headers.get('Content-Type') or 'video/mp2t'
+
+
+def _lavoratore(srv):
+    while True:
+        with _ANT_LOCK:
+            while _PROXY['server'] is srv and not _ANT['coda']:
+                _ANT_SEGNALE.wait(5)
+            if _PROXY['server'] is not srv:
+                return
+            percorso = _ANT['coda'].pop(0)
+            if percorso in _ANT['cache'] or percorso in _ANT['in_corso'] or not _nella_finestra(percorso):
+                continue
+            evento = _ANT['in_corso'][percorso] = threading.Event()
+        pezzo = None
+        try:
+            pezzo = _scarica_pezzo(percorso)
+        except Exception as e:
+            logger.debug('vidxgo anticipo: %s non scaricato: %s' % (percorso[-40:], str(e)[:100]))
+        with _ANT_LOCK:
+            if pezzo is not None and _PROXY['server'] is srv and _nella_finestra(percorso):
+                _ANT['cache'][percorso] = pezzo
+            _ANT['in_corso'].pop(percorso, None)
+        evento.set()
+
+
+def _pezzo_anticipato(percorso):
+    """Il pezzo gia' pronto (o in arrivo) e prenotazione dei successivi; None se va scaricato come sempre."""
+    with _ANT_LOCK:
+        if percorso not in _SEQ:
+            return None
+        pl, i = _SEQ[percorso]
+        _ANT['pos'][pl] = i
+        ordine = _ORDINE.get(pl, [])
+        for chiave in list(_ANT['cache']):
+            if _SEQ.get(chiave, (None,))[0] == pl and not _nella_finestra(chiave) and chiave != percorso:
+                del _ANT['cache'][chiave]
+        _ANT['coda'] = [c for c in _ANT['coda'] if _nella_finestra(c)]
+        for successivo in ordine[i + 1:i + 1 + ANTICIPO]:
+            if successivo not in _ANT['cache'] and successivo not in _ANT['in_corso'] and successivo not in _ANT['coda']:
+                _ANT['coda'].append(successivo)
+        _ANT_SEGNALE.notify_all()
+        pezzo = _ANT['cache'].pop(percorso, None)
+        evento = _ANT['in_corso'].get(percorso)
+    if pezzo is not None:
+        _ANT['pronti'] += 1
+        return pezzo
+    _ANT['attesi'] += 1
+    if evento is not None and evento.wait(ATTESA_PEZZO):
+        with _ANT_LOCK:
+            return _ANT['cache'].pop(percorso, None)
+    return None
+
+
+def _azzera_anticipo():
+    with _ANT_LOCK:
+        if _ANT['pronti'] or _ANT['attesi']:
+            logger.info('vidxgo anticipo: pezzi pronti %d, con attesa %d' % (_ANT['pronti'], _ANT['attesi']))
+        _ANT.update(cache={}, in_corso={}, coda=[], pos={}, pronti=0, attesi=0)
+        _SEQ.clear()
+        _ORDINE.clear()
+        _ANT_SEGNALE.notify_all()
 
 
 def _start_proxy():
     _stop_proxy()
     import http.server, socketserver
+
+    from core.hls_anticipo import AttesaRichieste
 
     class _Srv(socketserver.ThreadingMixIn, http.server.HTTPServer):
         daemon_threads = True
@@ -275,7 +361,7 @@ def _start_proxy():
         def handle_error(self, request, client_address):
             pass
 
-    class _Handler(http.server.BaseHTTPRequestHandler):
+    class _Handler(AttesaRichieste, http.server.BaseHTTPRequestHandler):
         protocol_version = 'HTTP/1.1'
         timeout = 20
 
@@ -309,6 +395,14 @@ def _start_proxy():
                 if c and (not con_corpo or self.headers.get('Range') or time.time() - c[0] < CACHE_PLAYLIST):
                     try:
                         self._invia_playlist(200, c[1], c[2], con_corpo)
+                    except (ConnectionResetError, BrokenPipeError, ConnectionAbortedError):
+                        pass
+                    return
+            if not playlist and con_corpo and self.headers.get('Range') in (None, 'bytes=0-'):
+                pezzo = _pezzo_anticipato(path)
+                if pezzo is not None:
+                    try:
+                        self._invia_playlist(200, pezzo[1], pezzo[0], True)
                     except (ConnectionResetError, BrokenPipeError, ConnectionAbortedError):
                         pass
                     return
@@ -373,8 +467,11 @@ def _start_proxy():
     _PROXY['server'] = srv
     _PROXY['richieste'] = 0
     _PROXY['last_req'] = time.time()
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    from core.hls_anticipo import servi
+    threading.Thread(target=servi, args=(srv,), daemon=True).start()
     threading.Thread(target=_custode, args=(srv,), daemon=True).start()
+    for _ in range(PARALLELI):
+        threading.Thread(target=_lavoratore, args=(srv,), daemon=True).start()
     logger.info('vidxgo proxy su 127.0.0.1:%d' % _PROXY['port'])
     return _PROXY['port']
 

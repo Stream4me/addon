@@ -1072,30 +1072,31 @@ def trakt_check(itemlist, sync_trakt=True):
         except Exception:
             logger.debug('Trakt: controllo visto non riuscito: %s' % traceback.format_exc())
 
-    if itemlist and itemlist[0].channel != 'videolibrary' \
-            and 'mediatype' in itemlist[0].infoLabels \
-            and (itemlist[0].infoLabels['mediatype'] in ['movie', 'episode', 'tvshow']
-                 or _is_season(itemlist[0].infoLabels)):
+    # tipi presenti nella lista: possono essere piu di uno, es. film e serie di un attore
+    types = set()
+    if itemlist and itemlist[0].channel != 'videolibrary':
+        for it in itemlist:
+            if 'mediatype' in it.infoLabels:
+                types.add('season' if _is_season(it.infoLabels) else it.infoLabels['mediatype'])
+        types &= {'movie', 'tvshow', 'season', 'episode'}
 
-        mediatype = itemlist[0].infoLabels['mediatype']
-        kind = 'movies' if mediatype == 'movie' else 'shows'
-
+    if types:
         if sync_trakt:                       # False quando la lista viene ridisegnata dopo una visione: niente rete
-            sync_if_changed((kind,))
+            sync_if_changed([kind for kind, present in (('movies', 'movie' in types), ('shows', types - {'movie'})) if present])
 
         id_result = {}
-        if mediatype == 'movie':
+        if 'movie' in types:
             id_result['movie'] = set(get_trakt_watched('tmdb', 'movies'))
-        elif mediatype == 'episode':
+        if 'episode' in types:
             id_result['episode'] = get_trakt_watched('tmdb', 'shows')
-        elif not _is_season(itemlist[0].infoLabels):
+        if 'tvshow' in types:
             id_result['tvshow'] = get_completed_shows()
-        else:
+        if 'season' in types:
             get_trakt_watched('tmdb', 'shows')
             id_result['season'] = {}
             for it in itemlist:
                 tid = str(it.infoLabels.get('tmdb_id') or '')
-                if tid and tid not in id_result['season']:
+                if tid and _is_season(it.infoLabels) and tid not in id_result['season']:
                     id_result['season'][tid] = get_completed_seasons(tid, it.infoLabels.get('imdb_id'))
 
         with futures.ThreadPoolExecutor() as executor:
@@ -1983,6 +1984,11 @@ def _scrobble(action, item, progress):
             body['show'] = {'ids': {'tmdb': int(tmdb)}}
             body['episode'] = {'season': int(season), 'number': int(episode)}
         res = _api_post('/scrobble/%s' % action, body)
+        if action in ('pause', 'stop') and res and not res[0]:
+            # connessione fallita (es. allo stop, tabella della cache DNS chiusa in quel momento dal launcher):
+            # senza un secondo invio Trakt perderebbe il punto di ripresa o la visione
+            time.sleep(2)
+            res = _api_post('/scrobble/%s' % action, body)
         ok = bool(res) and res[0] in (200, 201, 409)
         logger.debug('Trakt: scrobble %s %s%% -> %s' % (action, body['progress'], res[0] if res else None))
         return ok
@@ -2120,19 +2126,23 @@ def update_all(full=True):
             and _get_float_prop(LAUNCH_PROP) < paused_time:
         # video interrotto: la lista aperta deve mostrare subito l'icona da finire
         _refresh_when_ready(tries=30, expected=folder)
-    # script.trakt invia la visione a Trakt qualche secondo dopo lo stop: si controlla ogni 2 secondi
-    # (solo last_activities, leggero) per tenere i dati allineati. La lista si ridisegna una seconda volta
-    # solo se quella gia mostrata non conteneva quello che dice Trakt (altrimenti sarebbe un refresh inutile).
-    # I dati possono essere aggiornati anche dal servizio: si confrontano i segni salvati
-    if monitor.waitForAbort(1):
+    # script.trakt invia la visione a Trakt qualche secondo dopo lo stop: si chiede a Trakt (solo last_activities,
+    # leggero) se e' arrivata, per tenere i dati allineati. La lista si ridisegna una seconda volta solo se quella
+    # gia mostrata non conteneva quello che dice Trakt (altrimenti sarebbe un refresh inutile).
+    # I dati possono essere aggiornati anche dal servizio: si confrontano i segni salvati.
+    # Le richieste si fanno solo quando su Trakt puo essere cambiato qualcosa, sempre piu distanziate:
+    # - video non partito o fermato subito: nessuna, su Trakt non cambia nulla
+    # - fermato prima della soglia del visto: una sola, per il punto di ripresa
+    # - segnato come visto: al massimo cinque, finche Trakt non lo conferma
+    if not state['item'] or state['progress'] < 1:
         return
-    for _ in range(30):
+    for attesa in ((3, 6, 12, 24, 45) if state['done'] else (10,)):
+        if monitor.waitForAbort(attesa):
+            return
         sync_if_changed(force=True, full=False)
         if _stamps() != before:
             if not refreshed or _watched_snapshot() != shown:
                 _refresh_when_ready(expected=folder)
-            return
-        if monitor.waitForAbort(2):
             return
 
 

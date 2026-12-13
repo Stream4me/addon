@@ -2203,9 +2203,10 @@ def serverWindow(item, itemlist, runDirectly=True):
         db['player']['itemlist'] = itemlist
         db.close()
 
-        if config.get_setting('autoplay') and not item.disableAutoplay:
+        if (config.get_setting('autoplay') or item.da_upnext) and not item.disableAutoplay:
+            # richiesta da UpNext: il passaggio all'episodio successivo e' automatico, niente finestra dei server
             from core import autoplay
-            autoplay.start(itemlist, item)
+            autoplay.start(itemlist, item.clone(autoplay=True) if item.da_upnext else item)
         else:
             if config.get_setting('window_type') == 0:
                 selection = ServerSkinWindow("DialogSelect.xml", config.get_runtime_path()).start(item, itemlist)

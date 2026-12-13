@@ -7,7 +7,7 @@ from core.item import Item
 from core import channeltools, servertools, scrapertools
 from platformcode import platformtools, config, logger
 from platformcode.launcher import run
-from threading import Thread
+from threading import Thread, Lock
 from specials.search import save_search
 
 if sys.version_info[0] >= 3:
@@ -36,10 +36,108 @@ def set_workers():
     return workers
 
 
+class DaemonExecutor(object):
+    """Come ThreadPoolExecutor ma con thread daemon: se l'utente chiude la ricerca o Kodi esce,
+    i siti lenti ancora in attesa non tengono in vita lo script (Kodi lo fermerebbe a forza)."""
+    def __init__(self, max_workers):
+        import queue
+        self._q = queue.Queue()
+        self._empty = queue.Empty
+        self._max = max(1, max_workers or min(32, (os.cpu_count() or 1) + 4))
+        self._threads = []
+        self._lock = Lock()
+
+    def _work(self):
+        while True:
+            # attesa a tempo: con un'attesa senza limite Kodi non riesce a fermare il thread quando esce
+            try:
+                item = self._q.get(timeout=1)
+            except self._empty:
+                continue
+            if item is None:
+                return
+            fut, fn, a, kw = item
+            if not fut.set_running_or_notify_cancel():
+                continue
+            try:
+                fut.set_result(fn(*a, **kw))
+            except Exception as e:
+                fut.set_exception(e)
+            except BaseException as e:
+                # SystemExit: Kodi sta fermando lo script, il thread deve finire qui
+                fut.set_exception(e)
+                return
+
+    def submit(self, fn, *a, **kw):
+        fut = futures.Future()
+        self._q.put((fut, fn, a, kw))
+        with self._lock:
+            if len(self._threads) < self._max:
+                t = Thread(target=self._work)
+                t.daemon = True
+                t.start()
+                self._threads.append(t)
+        return fut
+
+    def shutdown(self, wait=False):
+        for _ in self._threads:
+            self._q.put(None)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.shutdown()
+        return False
+
+
+# ricerca aperta come cartella: indica a quale cartella non rispondere con una nuova ricerca
+PROP_FOLDER = 's4me_ricerca_da_cartella'
+
+
+def _opened_as_folder(item):
+    """La ricerca e' una finestra, non un elenco. Se Kodi la apre come cartella (preferiti, skin, vecchie
+    ricerche salvate) resta in attesa dell'elenco, la riapre a ogni Indietro e in chiusura si blocca.
+    In quel caso si chiude subito la cartella e si rilancia la ricerca come azione. Alla chiusura della
+    finestra Kodi richiede la cartella che c'era sotto: quella volta si torna soltanto indietro."""
+    try:
+        handle = int(sys.argv[1])
+    except Exception:
+        return False
+    if handle < 0:
+        return False
+    import xbmcplugin
+    home = xbmcgui.Window(10000)
+    xbmcplugin.endOfDirectory(handle, succeeded=True, updateListing=False, cacheToDisc=False)
+    state, when, url = (home.getProperty(PROP_FOLDER).split('|', 2) + ['', ''])[:3]
+    elapsed = time.time() - int(when or 0)
+    if url == sys.argv[2] and state == 'aperta' and elapsed < 3:
+        return True  # Kodi ha chiesto due volte la stessa cartella: la ricerca sta gia partendo
+    if url == sys.argv[2] and (state == 'aperta' or elapsed < 3):
+        # il segno resta per 3 secondi: a volte Kodi richiede la cartella piu volte di seguito
+        if state == 'aperta':
+            home.setProperty(PROP_FOLDER, 'chiusa|%d|%s' % (time.time(), url))
+        xbmc.executebuiltin('Action(Back)')
+    else:
+        home.setProperty(PROP_FOLDER, 'aperta|%d|%s' % (time.time(), sys.argv[2]))
+        xbmc.executebuiltin('RunPlugin(%s?%s)' % (sys.argv[0], item.clone(folder=False, da_cartella=sys.argv[2]).tourl()))
+    return True
+
+
 def Search(*args):
+    if args and _opened_as_folder(args[0]):
+        return
+    folder = args[0].da_cartella if args else ''
+    if folder:
+        del args[0].da_cartella  # non deve finire nelle ricerche salvate
     xbmc.executebuiltin('Dialog.Close(all)')
     w = SearchWindow('GlobalSearch.xml', config.get_runtime_path())
-    w.start(*args)
+    try:
+        w.start(*args)
+    finally:
+        home = xbmcgui.Window(10000)
+        if folder and home.getProperty(PROP_FOLDER):
+            home.setProperty(PROP_FOLDER, 'chiusa|%d|%s' % (time.time(), folder))
     del w
 
 # Actions
@@ -118,7 +216,54 @@ class SearchWindow(xbmcgui.WindowXML):
         except Exception as e:
             logger.error("S4Me: controllo aggiornamento app: %s" % e)
 
-        self.doModal()
+        # Kodi che esce: chiude la finestra e ferma le ricerche, senza aspettare i siti lenti.
+        # Lo stesso se dalla ricerca si va alla schermata principale: la finestra resterebbe aperta sotto,
+        # con il suo script, e a volte Kodi non riesce piu a chiudersi
+        def _watch_abort():
+            monitor = xbmc.Monitor()
+            player = xbmc.Player()
+            in_home = 0
+            while in_home < 2 and not closed.wait(1) and not monitor.abortRequested():
+                at_home = self.shown and xbmcgui.getCurrentWindowId() == 10000 and not player.isPlaying()
+                in_home = in_home + 1 if at_home else 0
+            if not self.exit_done:
+                self.exit = True
+                try:
+                    from core import s4me_assistant
+                    s4me_assistant.global_search_abort()
+                except Exception:
+                    pass
+                for th in self.search_threads:
+                    th.cancel()
+                try:
+                    self.close()
+                except Exception:
+                    pass
+        self.exit_done = False
+        closed = threading.Event()
+        self.shown = False  # diventa True quando la finestra compare
+        watcher = Thread(target=_watch_abort)
+        watcher.daemon = True
+        watcher.start()
+
+        try:
+            self.doModal()
+        finally:
+            # si aspetta la fine del controllo: ancora vivo mentre lo script si smonta bloccherebbe Kodi
+            self.exit_done = True
+            closed.set()
+            watcher.join(3)
+
+        # finestra chiusa (anche da Kodi che sta uscendo): le verifiche Cloudflare in coda non devono
+        # tenere in vita lo script, altrimenti Kodi lo ferma a forza dopo 5 secondi
+        self.exit = True
+        for th in self.search_threads:
+            th.cancel()
+        try:
+            from core import s4me_assistant
+            s4me_assistant.global_search_abort()
+        except Exception:
+            pass
 
     def lastSearch(self):
         logger.debug()
@@ -362,6 +507,16 @@ class SearchWindow(xbmcgui.WindowXML):
         except Exception:
             s4me = None
 
+        # FlareSolverr su PC: si avvia (o si scarica, la prima volta) prima di lanciare i canali, cosi le verifiche
+        # Cloudflare trovano il servizio gia pronto e nessun sito viene saltato per l'attesa dell'avvio
+        try:
+            from core import s4me_assistant as _assistant, flaresolverr_pc
+            if _assistant.is_enabled() and _assistant.needs_flaresolverr():
+                flaresolverr_pc.ensure_running(_assistant.get_flaresolverr_url())
+        except Exception:
+            import traceback
+            logger.error(traceback.format_exc())
+
         # --- S4Me Assistant: pre-risoluzione domini ---
         # In sottofondo: i canali senza Cloudflare cercano subito, quelli con Cloudflare
         # aspettano solo la verifica del proprio sito (lock per dominio in s4me_assistant)
@@ -386,7 +541,7 @@ class SearchWindow(xbmcgui.WindowXML):
         # --- Fine S4Me Assistant ---
 
         try:
-            with futures.ThreadPoolExecutor(max_workers=set_workers()) as executor:
+            with DaemonExecutor(set_workers()) as executor:
                 for searchAction in self.getActions():
                     if self.exit: break
                     self.search_threads.append(executor.submit(self.get_channel_results, searchAction))
@@ -572,6 +727,7 @@ class SearchWindow(xbmcgui.WindowXML):
                 self.RESULTS.addItems(items)
 
     def onInit(self):
+        self.shown = True
         self.time = time.time()
 
         # collect controls
@@ -600,6 +756,7 @@ class SearchWindow(xbmcgui.WindowXML):
                     self.item.mode = self.item.type
                     self.item.text = scrapertools.title_unify(self.item.text)
                 thread = Thread(target=self.search)
+                thread.daemon = True
                 thread.start()
             elif self.item.mode in ['movie', 'tvshow', 'person_']:
                 self.select()
@@ -810,7 +967,13 @@ class SearchWindow(xbmcgui.WindowXML):
             busy(True)
             for th in self.search_threads:
                 th.cancel()
-            thread.join()
+            try:
+                from core import s4me_assistant
+                s4me_assistant.global_search_abort()
+            except Exception:
+                pass
+            # attesa limitata: Kodi ferma gli script che non si chiudono entro 5 secondi
+            thread.join(3)
             busy(False)
         self.close()
 

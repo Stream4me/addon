@@ -346,6 +346,7 @@ class AddonMonitor(xbmc.Monitor):
         self.scheduleScreenOnJobs()
         self.scheduleUpdater()
         self.scheduleUA()
+        self.scheduleCookieCleanup()
 
         if not needsReload:  # do not run videolibrary update if service needs to be reloaded
             # videolibrary wait
@@ -403,6 +404,14 @@ class AddonMonitor(xbmc.Monitor):
             if self.settings_pre.get('downloadenabled') != settings_post.get('downloadenabled'):
                 platformtools.itemlist_refresh()
 
+            if self.settings_pre.get("s4me_flaresolverr_dir", "") != settings_post.get("s4me_flaresolverr_dir", ""):
+                # scelta una cartella per FlareSolverr: se non c'e ancora lo si scarica li
+                try:
+                    from core import flaresolverr_pc
+                    threading.Thread(target=flaresolverr_pc.folder_changed).start()
+                except Exception:
+                    logger.error(traceback.format_exc())
+
             # backup settings
             filetools.copy(os.path.join(config.get_data_path(), "settings.xml"),
                            os.path.join(config.get_data_path(), "settings.bak"), True)
@@ -445,6 +454,12 @@ class AddonMonitor(xbmc.Monitor):
             schedule.every(self.updaterPeriod).hours.do(updaterCheck).tag('updater')
             logger.debug('scheduled updater every ' + str(self.updaterPeriod) + ' hours')
 
+    def scheduleCookieCleanup(self):
+        # cookie di Cloudflare scaduti o di siti non piu usati: all'avvio e poi ogni 6 ore
+        from core import s4me_assistant
+        run_threaded(s4me_assistant.cleanup_expired_cookies, ())
+        schedule.every(6).hours.do(run_threaded, s4me_assistant.cleanup_expired_cookies, ()).tag('cookies')
+
     def scheduleUA(self):
         get_ua_list()
         schedule.every(1).day.do(get_ua_list)
@@ -475,6 +490,18 @@ if __name__ == "__main__":
 
     # Test if all the required directories are created
     config.verify_directories_created()
+
+    # impostazione nascosta: la cartella di FlareSolverr nelle impostazioni si vede solo dove si puo scaricare
+    try:
+        from core import flaresolverr_pc
+        here = flaresolverr_pc.uses_folder()
+        if bool(config.get_setting("s4me_flaresolverr_here")) != here:
+            config.set_setting("s4me_flaresolverr_here", here)
+        if here and not config.get_setting("s4me_flaresolverr_dir"):
+            # cartella predefinita: cosi il percorso si vede nella riga delle impostazioni
+            config.set_setting("s4me_flaresolverr_dir", config.get_data_path().rstrip("\\/"))
+    except Exception:
+        logger.error(traceback.format_exc())
 
     if config.get_setting('autostart'):
         xbmc.executebuiltin('RunAddon(plugin.video.' + config.PLUGIN_NAME + ')')
