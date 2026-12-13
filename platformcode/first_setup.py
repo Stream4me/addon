@@ -141,9 +141,7 @@ def _choose_method():
     from core import flaresolverr_pc, s4me_assistant
     android, here = s4me_assistant._is_android(), flaresolverr_pc.kind()
     # stesso ordine dei valori di s4me_cf_method: 0 app, 1 FlareSolverr, 2 Automatico
-    names = ['S4Me Assistant (app su %s)' % ('questo dispositivo' if android else 'dispositivo Android'),
-             'FlareSolverr (su %s)' % ('questo computer' if here else 'un altro computer'),
-             'Entrambi']
+    names = ['S4Me Assistant (App per Android)', 'FlareSolverr (App per Windows e per Linux)', 'Entrambi']
     method = platformtools.dialog_select('Metodi disponibili', names, preselect=0 if android else 1)
     if method < 0:
         return False
