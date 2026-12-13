@@ -31,6 +31,6 @@ if sys.argv[2] == "":
 try:
     launcher.run()
 finally:
-    # i thread rimasti (archivio, proxy locale) devono finire con lo script, altrimenti Kodi li aspetta per sempre
+    # i thread rimasti (archivio, proxy locale) devono finire con lo script: Kodi li aspetterebbe per sempre
     from core import script_ended
     script_ended()
