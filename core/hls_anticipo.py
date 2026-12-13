@@ -16,9 +16,13 @@ import urllib.parse
 
 from platformcode import logger
 
-AVANTI = 10                 # pezzi preparati oltre quello richiesto, per ciascuna playlist (video, audio)
-PARALLELI = 6               # scaricamenti contemporanei verso il server
-TIMEOUT = (10, 30)          # connessione, lettura
+AVANTI = 25                 # pezzi preparati oltre quello richiesto, per ciascuna playlist (video, audio)
+PARALLELI = 8               # pezzi scaricati insieme
+TIMEOUT = (6, 10)           # connessione, lettura
+RIPETI = 4                  # secondi senza ricevere dati dopo i quali un pezzo si chiede di nuovo
+COPIE = 3                   # richieste dello stesso pezzo aperte insieme, al massimo
+TENTATIVI = 8               # richieste dello stesso pezzo in tutto
+MEMORIA = 48 * 1024 * 1024  # byte di video pronti, al massimo, per ciascuna playlist
 ATTESA_AVVIO = 300          # secondi concessi a Kodi per la prima richiesta (scelta del server, ripresa)
 INATTIVO = 30               # secondi senza richieste dopo i quali un video mai partito si considera abbandonato
 PAUSA = 600                 # lo stesso per un video partito: in pausa il player non chiede nulla
@@ -37,7 +41,7 @@ class _Flusso(object):
         from requests.adapters import HTTPAdapter
         self.sessione = requests.Session()
         self.sessione.headers.update(headers)
-        adattatore = HTTPAdapter(pool_connections=4, pool_maxsize=PARALLELI + 4)
+        adattatore = HTTPAdapter(pool_connections=4, pool_maxsize=PARALLELI * COPIE + 4)
         self.sessione.mount('https://', adattatore)
         self.sessione.mount('http://', adattatore)
         self.lock = threading.Lock()
@@ -53,6 +57,7 @@ class _Flusso(object):
         self.ultima = 0.0
         self.richieste = 0
         self.pronti = 0              # pezzi serviti gia' scaricati
+        self.ripetuti = 0            # richieste fatte di nuovo perche' non arrivavano piu' dati
         self.attesi = 0              # pezzi per cui Kodi ha dovuto aspettare
         self.lavoratori = []
         self.playlist_pronte = {}    # indice -> (istante, playlist riscritta)
@@ -62,21 +67,66 @@ class _Flusso(object):
             self.lavoratori.append(t)
 
     # ------------------------------------------------------------------ rete
-    def scarica(self, url):
-        ultimo = None
-        for _ in range(2):
+    def scarica(self, url, serve=None):
+        """Alcuni server del sito perdono pacchetti e un pezzo resta appeso 20-40 secondi: lo si chiede di nuovo.
+        Tiene la prima richiesta che finisce. Si ripete solo se non arrivano piu' dati: con una linea lenta ma
+        buona le richieste doppie farebbero solo danno. serve: dice se il pezzo serve ancora dopo un salto."""
+        esito = {'dati': None, 'errore': None, 'aperte': 0, 'ultimo': time.time()}
+        cambio = threading.Condition()
+
+        def abbandona():
+            return self.chiuso or esito['dati'] is not None or (serve is not None and not serve())
+
+        def richiesta():
+            dati, errore = None, None
             try:
-                r = self.sessione.get(url, timeout=TIMEOUT)
-                if r.status_code == 200:
-                    return r.content
-                ultimo = 'HTTP %d' % r.status_code
-                if r.status_code in (403, 404, 410):
-                    break
+                r = self.sessione.get(url, timeout=TIMEOUT, stream=True)
+                try:
+                    if r.status_code != 200:
+                        raise IOError('HTTP %d' % r.status_code)
+                    parti = []
+                    for parte in r.iter_content(32768):
+                        parti.append(parte)
+                        esito['ultimo'] = time.time()
+                        if abbandona():
+                            raise IOError('non serve piu')
+                    dati = b''.join(parti)
+                    attesi = r.headers.get('Content-Length')
+                    if attesi and not r.headers.get('Content-Encoding') and len(dati) != int(attesi):
+                        raise IOError('pezzo incompleto')
+                finally:
+                    r.close()
             except Exception as e:
-                ultimo = str(e)[:120]
-            if self.chiuso:
-                break
-        raise IOError(ultimo or 'errore')
+                errore = str(e)[:120] or 'errore'
+            with cambio:
+                esito['aperte'] -= 1
+                if errore:
+                    esito['errore'] = errore
+                elif esito['dati'] is None:
+                    esito['dati'] = dati
+                cambio.notify_all()
+
+        fatte = 0
+        limite = time.time() + 60
+        with cambio:
+            while not abbandona() and time.time() < limite:
+                if esito['errore'] in ('HTTP 403', 'HTTP 404', 'HTTP 410') or (fatte >= TENTATIVI and not esito['aperte']):
+                    break
+                if esito['aperte'] < COPIE and fatte < TENTATIVI:
+                    fatte += 1
+                    esito['aperte'] += 1
+                    threading.Thread(target=richiesta, daemon=True).start()
+                esito['ultimo'] = time.time()
+                aperte = esito['aperte']
+                while not abbandona() and esito['aperte'] >= aperte and time.time() < limite \
+                        and time.time() - esito['ultimo'] < RIPETI:
+                    cambio.wait(0.5)
+                if not abbandona() and esito['aperte'] < aperte:
+                    cambio.wait(0.3)     # richiesta fallita: breve pausa prima della prossima
+        self.ripetuti += max(0, fatte - 1)
+        if esito['dati'] is None:
+            raise IOError(esito['errore'] or 'nessuna risposta')
+        return esito['dati']
 
     # ------------------------------------------------------- scarico anticipato
     def _nella_finestra(self, chiave):
@@ -91,6 +141,8 @@ class _Flusso(object):
                     self.segnale.wait(5)
                 if self.chiuso:
                     return
+                # prima i pezzi piu' vicini a quello in visione, video e audio insieme
+                self.coda.sort(key=lambda c: c[1] - self.posizione.get(c[0], 0))
                 chiave = self.coda.pop(0)
                 if chiave in self.cache or chiave in self.in_corso or not self._nella_finestra(chiave):
                     continue
@@ -98,7 +150,7 @@ class _Flusso(object):
                 url = self.pezzi[chiave[0]][chiave[1]]
             dati = None
             try:
-                dati = self.scarica(url)
+                dati = self.scarica(url, lambda c=chiave: self._nella_finestra(c))
             except Exception as e:
                 logger.debug('hls_anticipo: pezzo %s non scaricato: %s' % (chiave, e))
             with self.lock:
@@ -115,7 +167,12 @@ class _Flusso(object):
             if chiave[0] == pid and not (n - 1 <= chiave[1] <= n + AVANTI):
                 del self.cache[chiave]
         self.coda = [c for c in self.coda if self._nella_finestra(c)]
-        for i in range(n + 1, min(n + AVANTI + 1, totale)):
+        avanti = AVANTI
+        pesi = [len(d) for c, d in self.cache.items() if c[0] == pid]
+        if pesi:
+            # video ad alta qualita: meno pezzi pronti, per non riempire la memoria dei dispositivi piccoli
+            avanti = min(avanti, max(6, MEMORIA * len(pesi) // max(1, sum(pesi))))
+        for i in range(n + 1, min(n + avanti + 1, totale)):
             c = (pid, i)
             if c not in self.cache and c not in self.in_corso and c not in self.coda:
                 self.coda.append(c)
@@ -149,7 +206,7 @@ class _Flusso(object):
                     self.in_corso.pop(chiave, None)
                 evento.set()
             return dati
-        evento.wait(TIMEOUT[0] + TIMEOUT[1] + 5)
+        evento.wait(60)
         with self.lock:
             dati = self.cache.get(chiave)
         return dati if dati is not None else self.scarica(url)
@@ -353,7 +410,8 @@ def ferma(srv=None):
         _STATO['server'] = None
     if flusso is not None and not flusso.chiuso:
         flusso.chiudi()
-        logger.info('hls_anticipo: proxy chiuso (pezzi pronti %d, con attesa %d)' % (flusso.pronti, flusso.attesi))
+        logger.info('hls_anticipo: proxy chiuso (pezzi pronti %d, con attesa %d, richieste ripetute %d)' % (
+            flusso.pronti, flusso.attesi, flusso.ripetuti))
     chiudi_porta(srv)
 
 
