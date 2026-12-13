@@ -1254,7 +1254,11 @@ def ask_set_content(silent=False):
     # configuration during installation
     if not silent:
         # ask to configure Kodi video library
-        if platformtools.dialog_yesno(config.get_localized_string(20000), config.get_localized_string(80015)):
+        configure = platformtools.dialog_yesno(config.get_localized_string(20000), config.get_localized_string(80015))
+        # saved now: closing S4Me during the configuration must not ask again
+        from platformcode import first_setup
+        first_setup.answered(first_setup.VIDEOLIBRARY)
+        if configure:
             # ask for custom or default settings
             if not platformtools.dialog_yesno(config.get_localized_string(80026), config.get_localized_string(80016), config.get_localized_string(80017), config.get_localized_string(80018)):
                 # input path and folders

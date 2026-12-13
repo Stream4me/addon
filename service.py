@@ -414,9 +414,11 @@ class AddonMonitor(xbmc.Monitor):
             except Exception:
                 logger.error(traceback.format_exc())
 
-            # backup settings
-            filetools.copy(os.path.join(config.get_data_path(), "settings.xml"),
-                           os.path.join(config.get_data_path(), "settings.bak"), True)
+            # backup settings: only a complete file, a damaged one would replace the good copy
+            from platformcode import first_setup
+            if first_setup.read_settings():
+                filetools.copy(os.path.join(config.get_data_path(), "settings.xml"),
+                               os.path.join(config.get_data_path(), "settings.bak"), True)
             logger.debug({k: self.settings_pre[k] for k in self.settings_pre
                           if k in settings_post and self.settings_pre[k] != settings_post[k]})
 

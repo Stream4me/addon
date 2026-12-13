@@ -4,7 +4,7 @@
 # --------------------------------------------------------------------------------
 # Programma pronto (solo a 64 bit x86, non ne esistono altri): Windows e Linux. Su Linux serve anche Xvfb.
 # Immagine Docker ufficiale (x86, x64, ARM): Linux su Raspberry e simili, e macOS, se Docker e installato.
-# Android, Fire Stick e gli altri usano S4Me Assistant o un FlareSolverr su un altro computer.
+# Android e gli altri usano S4Me Assistant o un FlareSolverr su un altro computer.
 #
 # Il programma parte insieme a Kodi, cosi la ricerca non aspetta il suo avvio, e si chiude con Kodi (start_with_kodi
 # e stop_ours, chiamati da service.py). La finestra si vede solo se la si vuole. Si chiude solo quello avviato da
@@ -61,7 +61,7 @@ _lock = threading.Lock()
 
 
 def _use_app_instead():
-    """Chi non vuole FlareSolverr usa S4Me Assistant su un telefono, una Fire Stick o un emulatore Android."""
+    """Chi non vuole FlareSolverr usa S4Me Assistant su un dispositivo o un emulatore Android."""
     from core import s4me_assistant
     current = config.get_setting("s4me_remote_ip", default="127.0.0.1:8787") or "127.0.0.1:8787"
     address = xbmcgui.Dialog().input("Indirizzo mostrato da S4Me Assistant (IP:porta)", str(current))
@@ -818,7 +818,7 @@ def ensure_running(url):
             choice = xbmcgui.Dialog().yesnocustom(
                 "Verifica Cloudflare",
                 lost + "Alcuni siti chiedono una verifica. Puoi usare FlareSolverr su questo PC (%s; se lo hai gia, scegli la "
-                "sua cartella) oppure l'app S4Me Assistant su un telefono o una Fire Stick." % SIZES[kind()],
+                "sua cartella) oppure l'app S4Me Assistant su un dispositivo Android." % SIZES[kind()],
                 customlabel="Usa l'app", nolabel="Non ora", yeslabel="FlareSolverr", autoclose=30000)
             if choice == 2 and _use_app_instead():
                 return
@@ -844,7 +844,7 @@ def download_from_settings():
     if not _supported():
         xbmcgui.Dialog().ok(TITLE, NO_XVFB if _linux_x64() else
                             "Il download è per Windows e Linux a 64 bit. Su Raspberry, altri ARM e Mac serve Docker.\n"
-                            "Su Fire Stick e Android usa S4Me Assistant oppure l'indirizzo di un FlareSolverr "
+                            "Su Android usa S4Me Assistant oppure l'indirizzo di un FlareSolverr "
                             "su un altro computer.")
         return
     _forget()
@@ -856,11 +856,11 @@ def download_from_settings():
     if before:
         text = "FlareSolverr è in %s.\nLo scarico di nuovo nella stessa cartella?" % os.path.dirname(before)
     else:
-        text = "FlareSolverr non si trova in %s.\n" % _chosen_dir()
+        # testo corto: con un percorso lungo il messaggio non entra nella finestra e scorre
         if _nearest_dir(_chosen_dir()):
-            text += "Lo scarico in %s?" % _base_dir()
+            text = "Scarico FlareSolverr in %s?" % _base_dir()
         else:
-            text += "Quel disco non c'è: lo scarico nella cartella di S4Me?"
+            text = "Il disco di %s non c'è.\nScarico FlareSolverr nella cartella di S4Me?" % _chosen_dir()
     # 1 = scarica, 2 = altra cartella
     choice = xbmcgui.Dialog().yesnocustom(TITLE, "%s\nServono %s." % (text, SIZES[kind()]), customlabel="Altra cartella",
                                           nolabel="Annulla", yeslabel="Scarica")

@@ -34,8 +34,9 @@ def run(item=None):
     # Extract item from sys.argv
     if not item: item = makeItem()
 
-    # Load or Repare Settings
-    if not config.get_setting('show_once'): showOnce()
+    # Load or Repare Settings, first configuration
+    from platformcode import first_setup
+    first_setup.check(item)
 
     # Acrions
     logger.debug(item.tostring())
@@ -352,22 +353,6 @@ def makeItem():
         item = Item(channel='channelselector', action='getmainlist', viewmode='movie')
 
     return item
-
-
-def showOnce():
-    if not config.get_all_settings_addon():
-        logger.error('corrupted settings.xml!!')
-        settings_xml = filetools.join(config.get_data_path(), 'settings.xml')
-        settings_bak = filetools.join(config.get_data_path(), 'settings.bak')
-        if filetools.exists(settings_bak):
-            filetools.copy(settings_bak, settings_xml, True)
-            logger.info('restored settings.xml from backup')
-        else:
-            filetools.write(settings_xml, '<settings version="2">\n</settings>')  # resetted settings
-    else:
-        from platformcode import xbmc_videolibrary
-        xbmc_videolibrary.ask_set_content(silent=False)
-        config.set_setting('show_once', True)
 
 
 def play(item):

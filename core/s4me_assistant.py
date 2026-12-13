@@ -1507,7 +1507,7 @@ def _ensure_server_running():
         logger.info("S4Me: server non attivo su %s" % get_base_url())
         
         # Avvio automatico solo se l'app e sullo stesso dispositivo (IP locale)
-        # Se l'IP e remoto (es. telefono -> Fire Stick), non avviare app localmente
+        # Se l'IP e remoto (es. un altro dispositivo Android), non avviare app localmente
         if _is_android() and is_local():
             try:
                 import xbmc
@@ -1540,7 +1540,7 @@ def open_app():
     """Apre la schermata dell'app. Restituisce (riuscito, messaggio).
 
     Con Kodi su Android e l'app sullo stesso dispositivo usa StartAndroidActivity.
-    Con l'app su un altro dispositivo (es. Kodi sul PC, app sulla Fire Stick) lo chiede
+    Con l'app su un altro dispositivo (es. Kodi sul PC, app su un dispositivo Android) lo chiede
     all'app stessa con /open: funziona se l'app e attiva in sottofondo.
     """
     if _is_android() and is_local():
