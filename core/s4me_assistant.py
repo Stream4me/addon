@@ -1131,6 +1131,18 @@ def _close_flaresolverr_session():
             pass
 
 
+def _close_detached_browsers():
+    """Chiude i browser che FlareSolverr si e lasciato dietro, solo se nessun sito lo sta usando. Il blocco impedisce
+    che intanto ne parta uno nuovo."""
+    try:
+        from core import flaresolverr_pc
+        with _flare_lock:
+            if _flare_users <= 0:
+                flaresolverr_pc.close_detached()
+    except Exception as e:
+        logger.error("S4Me: FlareSolverr, browser rimasti: %s" % e)
+
+
 def _resolve_with_flaresolverr(domain):
     global _flare_users
     # su PC: se FlareSolverr e spento lo avvia, la prima volta chiede di scaricarlo
@@ -1154,6 +1166,7 @@ def _resolve_with_flaresolverr(domain):
             last = _flare_users <= 0
         if last:
             _close_flaresolverr_session()
+            _close_detached_browsers()
 
 
 def _resolve_with_flaresolverr_inner(domain):

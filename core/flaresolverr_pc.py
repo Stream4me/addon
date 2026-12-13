@@ -546,17 +546,127 @@ def _process_exe(pid):
         kernel.CloseHandle(handle)
 
 
-def _our_pid():
-    """Pid del FlareSolverr avviato da S4Me, se e ancora aperto."""
+def _started():
+    """Quello che _remember ha salvato: (pid, programma), oppure (None, None)."""
     try:
         with open(_pid_file()) as f:
             data = json.load(f)
-        running = _process_exe(int(data["pid"]))
-        if running and os.path.normcase(os.path.realpath(running)) == os.path.normcase(os.path.realpath(data["exe"])):
-            return int(data["pid"])
+        return int(data["pid"]), data["exe"]
     except Exception:
-        pass
-    return None
+        return None, None
+
+
+def _same(path):
+    return os.path.normcase(os.path.realpath(path))
+
+
+def _our_pid():
+    """Pid del FlareSolverr avviato da S4Me, se e ancora aperto."""
+    pid, exe = _started()
+    running = _process_exe(pid) if pid else None
+    return pid if running and _same(running) == _same(exe) else None
+
+
+def _processes():
+    """Elenco (pid, pid di chi lo ha aperto, nome) dei programmi aperti."""
+    found = []
+    if not _system("windows"):
+        for name in os.listdir("/proc") if os.path.isdir("/proc") else []:
+            if name.isdigit():
+                found.append((int(name), 0, ""))
+        return found
+    import ctypes
+    from ctypes import wintypes
+
+    class Entry(ctypes.Structure):
+        _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("pid", wintypes.DWORD),
+                    ("heap", ctypes.c_size_t), ("module", wintypes.DWORD), ("threads", wintypes.DWORD),
+                    ("parent", wintypes.DWORD), ("priority", wintypes.LONG), ("flags", wintypes.DWORD),
+                    ("name", wintypes.WCHAR * 260)]
+    kernel = ctypes.WinDLL("kernel32")
+    kernel.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    kernel.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    kernel.Process32FirstW.argtypes = kernel.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(Entry)]
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    snapshot = kernel.CreateToolhelp32Snapshot(2, 0)
+    if snapshot in (None, ctypes.c_void_p(-1).value):
+        return found
+    try:
+        entry = Entry()
+        entry.dwSize = ctypes.sizeof(Entry)
+        more = kernel.Process32FirstW(snapshot, ctypes.byref(entry))
+        while more:
+            found.append((entry.pid, entry.parent, entry.name.lower()))
+            more = kernel.Process32NextW(snapshot, ctypes.byref(entry))
+    finally:
+        kernel.CloseHandle(snapshot)
+    return found
+
+
+def _orphans(exe, old_pid=None, detached=False):
+    """Pid dei browser rimasti senza il loro FlareSolverr. Se quel FlareSolverr e aperto li sta usando: nessuno.
+    Con detached si cercano invece quelli staccati da un FlareSolverr aperto: capita che Chromium si riapra da solo
+    con un altro processo, e FlareSolverr chiude solo il primo. Da usare quando nessun sito lo sta usando."""
+    folder = os.path.dirname(_same(exe))
+    inside = tuple(os.path.join(folder, name) + os.sep for name in ("_internal", "chrome"))
+    found, parents, running = [], {}, set()
+    for pid, parent, name in _processes():
+        parents[pid] = parent
+        if name and "chrome" not in name and name != _exe_name():
+            continue
+        path = _process_exe(pid)
+        path = _same(path) if path else ""
+        if path == _same(exe):
+            running.add(pid)
+        elif path.startswith(inside) or (old_pid and parent == old_pid and "chromedriver" in name):
+            found.append(pid)
+    if not running:
+        return found
+    if not detached or not _system("windows"):
+        return []
+
+    def belongs(pid):
+        for step in range(20):
+            if pid in running:
+                return True
+            pid = parents.get(pid)
+            if not pid:
+                return False
+        return True
+    return [pid for pid in found if not belongs(pid)]
+
+
+def close_detached():
+    """Nessun sito sta usando FlareSolverr: se S4Me lo ha avviato, chiude i browser che si e lasciato dietro."""
+    if _our_pid():
+        _close_orphans(_started()[1], detached=True)
+
+
+def _close_orphans(exe, old_pid=None, detached=False):
+    """Se FlareSolverr viene terminato da solo (un altro programma, la X della finestra) il suo browser resta aperto.
+    Chiude solo i programmi dentro la cartella di FlareSolverr, e il chromedriver aperto da quello terminato."""
+    try:
+        for attempt in range(5):
+            left = _orphans(exe, old_pid, detached)
+            if not left:
+                return
+            if _system("windows"):
+                command = ["taskkill", "/F"]
+                for pid in left:
+                    command += ["/PID", str(pid)]
+                subprocess.call(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                **_no_window())
+            else:
+                import signal
+                for pid in left:
+                    try:
+                        os.kill(pid, signal.SIGTERM)
+                    except OSError:
+                        pass  # si e chiuso da solo
+            logger.info("S4Me: FlareSolverr, chiusi %d processi del browser rimasti aperti" % len(left))
+            time.sleep(0.3)  # mentre si chiude il browser puo aprire un altro processo: si ricontrolla
+    except Exception as e:
+        logger.error("S4Me: FlareSolverr, pulizia del browser non riuscita: %s" % e)
 
 
 def started_by_us():
@@ -567,6 +677,7 @@ def stop_ours():
     """Chiude FlareSolverr, e il browser che ha aperto, solo se lo ha avviato S4Me."""
     if not os.path.isfile(_pid_file()):
         return
+    old_pid, exe = _started()
     try:
         pid = _our_pid()
         if pid:
@@ -576,9 +687,14 @@ def stop_ours():
             else:
                 import signal
                 os.killpg(pid, signal.SIGTERM)
+            limit = time.time() + 3
+            while _process_exe(pid) and time.time() < limit:
+                time.sleep(0.1)
             logger.info("S4Me: FlareSolverr chiuso")
     except Exception as e:
         logger.error("S4Me: FlareSolverr, chiusura non riuscita: %s" % e)
+    if exe:
+        _close_orphans(exe, old_pid)
     try:
         os.remove(_pid_file())
     except Exception:
@@ -622,6 +738,7 @@ def _start(url, quiet=False):
     visible = not _our_pid() and kind() == WINDOWS and _show_window()
     if _our_pid():
         return _wait_ready(url, None, log_file, quiet)
+    _close_orphans(exe, _started()[0])
     env = dict(os.environ)
     # Con il PC in italiano FlareSolverr non riconosce la challenge: serve LANG con il trattino
     env["LANG"] = "en-US"
