@@ -115,9 +115,9 @@ def check(background=False):
                             poFilesChanged = True
                         if 'service.py' in file["filename"]:
                             serviceChanged = True
-                        if (file['status'] == 'modified' and 'patch' not in file) or file['status'] == 'added' or (file['status'] == 'modified' and not patchOk):
-                            # è un file NON testuale che è stato modificato, oppure è un file nuovo (la libreria non supporta la creazione di un nuovo file)
-                            # lo devo scaricare
+                        if file['status'] in ('modified', 'added'):
+                            # dopo la patch il file deve essere identico a quello del commit: se non lo e' (file nuovo o
+                            # non testuale, patch fallita o applicata due volte) lo si scarica intero
                             filename = os.path.join(addonDir, file['filename'])
                             dirname = os.path.dirname(filename)
                             if not (filetools.isfile(os.path.join(addonDir, file['filename'])) and getSha(filename) == file['sha']):
@@ -205,12 +205,12 @@ def calcCurrHash():
 
 def getSha(path):
     try:
-        f = io.open(path, 'rb', encoding="utf8")
-    except:
+        with io.open(path, 'rb') as f:
+            size = len(f.read())
+            f.seek(0)
+            return githash.blob_hash(f, size).hexdigest()
+    except Exception:
         return ''
-    size = len(f.read())
-    f.seek(0)
-    return githash.blob_hash(f, size).hexdigest()
 
 
 def getShaStr(str):
