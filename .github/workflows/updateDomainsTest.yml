@@ -2,7 +2,8 @@ name: Update channel domains
 on:
   workflow_dispatch:
   schedule:
-    - cron: '30 17 * * *'
+    - cron: '17 6,12,18 * * *'
+      timezone: "Europe/Rome"
 
 jobs:
   update:
