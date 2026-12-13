@@ -171,11 +171,13 @@ def run(item=None):
             import xbmc
             xbmc.executebuiltin('Dialog.Close(addonsettings)')
             from core import s4me_assistant
-            success, message = s4me_assistant.test_connection()
-            if success:
+            platformtools.dialog_notification("Test connessione", "Prova in corso...", time=3000, sound=False)
+            success, message, complete = s4me_assistant.test_connection()
+            if complete:
                 platformtools.dialog_notification("Test connessione", message, time=5000, sound=False)
             else:
-                platformtools.dialog_notification("Test connessione", "Fallito: " + message, time=5000, sound=False)
+                # resta aperto: puo contenere i percorsi dei file da consentire nell'antivirus
+                platformtools.dialog_textviewer("Test connessione" if success else "Test connessione fallito", message)
 
         # S4Me Assistant: QR code dell'APK
         elif item.action == "s4me_show_qr":

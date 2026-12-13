@@ -198,6 +198,7 @@
         <setting id="s4me_download_apk" type="action" label="Scarica l'APK in Download/kodi_apk" action="RunPlugin(plugin://plugin.video.s4me/?eyJhY3Rpb24iOiJzNG1lX2Rvd25sb2FkX2FwayIsImNoYW5uZWwiOiJzZXR0aW5nIn0=)" visible="eq(-7,true)" enable="!eq(-6,1)"/>
         <setting id="s4me_show_qr" type="action" label="Mostra QR code dell'APK" action="RunPlugin(plugin://plugin.video.s4me/?eyJhY3Rpb24iOiJzNG1lX3Nob3dfcXIiLCJjaGFubmVsIjoic2V0dGluZyJ9)" visible="eq(-8,true)"/>
         <setting id="s4me_flaresolverr_here" type="bool" default="false" visible="false"/>
-        <setting id="s4me_flaresolverr_dir" type="folder" source="auto" option="writeable" label="Scarica FlareSolverr in:" default="" visible="eq(-1,true) + eq(-10,true)"/>
+        <setting id="s4me_flaresolverr_dir" type="folder" source="auto" option="writeable" label="Cartella di FlareSolverr" default="" visible="eq(-1,true) + eq(-10,true)"/>
+        <setting id="s4me_flaresolverr_window" type="select" values="Chiedi|Nascosta|Visibile" label="Finestra di FlareSolverr" default="Chiedi" visible="eq(-2,true) + eq(-11,true)"/>
     </category>
 </settings>

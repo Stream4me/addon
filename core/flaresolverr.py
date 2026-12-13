@@ -25,6 +25,7 @@ class FlareSolverrManager:
         import json
         self.json = json
         self.flaresolverr_url = flaresolverr_url or "http://localhost:8191/v1"
+        self.last_message = ""  # ultimo errore raccontato da FlareSolverr
         logger.info("FlareSolverr URL: %s" % self.flaresolverr_url)
         
         # RIUTILIZZO: Se session_id fornito, usa quello invece di crearne uno nuovo
@@ -61,6 +62,13 @@ class FlareSolverrManager:
         # FlareSolverr gestisce automaticamente la pulizia delle sessioni inattive
         pass
     
+    def close_session(self):
+        """
+        Chiude solo la sessione di questo manager: le altre possono essere in uso
+        """
+        if self.flaresolverr_session:
+            self._post_request({"cmd": "sessions.destroy", "session": self.flaresolverr_session})
+
     def clear_flaresolverr_sessions(self):
         """
         Elimina tutte le sessioni FlareSolverr esistenti
@@ -173,4 +181,11 @@ class FlareSolverrManager:
             return response.read().decode('utf-8')
         except Exception as e:
             logger.error("FlareSolverr: POST request error: %s" % str(e))
+            self.last_message = str(e)
+            try:
+                # con l'errore 500 il motivo e nel testo della risposta
+                self.last_message = self.json.loads(e.read().decode('utf-8')).get('message') or self.last_message
+                logger.error("FlareSolverr: %s" % self.last_message[:300])
+            except Exception:
+                pass
             return None

@@ -497,6 +497,10 @@ if __name__ == "__main__":
         here = flaresolverr_pc.uses_folder()
         if bool(config.get_setting("s4me_flaresolverr_here")) != here:
             config.set_setting("s4me_flaresolverr_here", here)
+        # pronto prima della prima ricerca; si chiude con Kodi, alla fine di questo file
+        flare = threading.Thread(target=flaresolverr_pc.start_with_kodi)
+        flare.daemon = True
+        flare.start()
         if here and not config.get_setting("s4me_flaresolverr_dir"):
             # cartella predefinita: cosi il percorso si vede nella riga delle impostazioni
             config.set_setting("s4me_flaresolverr_dir", config.get_data_path().rstrip("\\/"))
@@ -591,6 +595,11 @@ if __name__ == "__main__":
 
         if monitor.waitForAbort(1): # every second
             logger.debug('S4Me service EXIT')
+            try:
+                from core import flaresolverr_pc
+                flaresolverr_pc.stop_ours()
+            except Exception:
+                logger.error(traceback.format_exc())
             # db need to be closed when not used, it will cause freezes
             join_threads()
             logger.debug('Close Threads')

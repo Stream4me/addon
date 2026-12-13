@@ -17,6 +17,7 @@ _server = None
 _port = 0
 _lock = threading.Lock()
 _stopped = threading.Event()
+received = 0   # collegamenti arrivati: se resta 0 il browser di FlareSolverr non riesce a raggiungere Kodi
 _open = set()  # collegamenti aperti, da chiudere quando lo script finisce
 
 
@@ -135,6 +136,7 @@ def _handle(client):
 
 
 def _accept_loop(srv):
+    global received
     # attesa a tempo: fermo senza limite su accept() il thread non finirebbe mai e bloccherebbe Kodi in chiusura
     srv.settimeout(1)
     while not _stopped.is_set():
@@ -147,6 +149,7 @@ def _accept_loop(srv):
         if not _is_private(addr[0]):
             c.close()
             continue
+        received += 1
         t = threading.Thread(target=_handle, args=(c,))
         t.daemon = True
         t.start()
@@ -204,8 +207,9 @@ def lan_ip():
         s.close()
 
 
-def proxy_url():
+def proxy_url(same_pc=False):
+    """same_pc: FlareSolverr e un programma di questo PC. Si passa da 127.0.0.1, che i firewall di solito non bloccano."""
     port = start()
     if not port:
         return None
-    return "http://%s:%d" % (lan_ip(), port)
+    return "http://%s:%d" % ("127.0.0.1" if same_pc else lan_ip(), port)
