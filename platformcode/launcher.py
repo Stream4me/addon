@@ -188,12 +188,15 @@ def run(item=None):
                 platformtools.dialog_notification("S4Me Assistant", "Errore: " + str(e), time=4000, sound=False)
 
         # FlareSolverr sullo stesso PC di Kodi (Windows, Linux, Docker)
-        elif item.action == "s4me_download_flaresolverr":
+        elif item.action in ("s4me_download_flaresolverr", "s4me_remove_flaresolverr"):
             import xbmc
             xbmc.executebuiltin('Dialog.Close(addonsettings)')
             try:
                 from core import flaresolverr_pc
-                flaresolverr_pc.download_from_settings()
+                if item.action == "s4me_remove_flaresolverr":
+                    flaresolverr_pc.remove_from_settings()
+                else:
+                    flaresolverr_pc.download_from_settings()
             except Exception as e:
                 platformtools.dialog_notification("FlareSolverr", "Errore: " + str(e), time=4000, sound=False)
 

@@ -710,7 +710,7 @@ _flare_challenge_notified = False
 
 def get_cf_method():
     """Metodo scelto nelle impostazioni: 'app', 'flaresolverr' oppure 'auto'."""
-    value = config.get_setting("s4me_cf_method", default="S4Me Assistant")
+    value = config.get_setting("s4me_cf_method", default="Automatico")
     if value in ("FlareSolverr", 1, "1"):
         return "flaresolverr"
     if value in ("Automatico", 2, "2"):
@@ -1267,6 +1267,9 @@ def _resolve_with_flaresolverr_inner(domain):
 def _automatic_order():
     """Metodi da provare con 'Automatico', uno alla volta: l'app si cerca solo se serve."""
     flare_first = _flaresolverr_ready()
+    # su Android con l'indirizzo iniziale (questo dispositivo) FlareSolverr non c'e e non si puo installare
+    flare = flare_first or _flaresolverr_here() or \
+        urlparse.urlparse(get_flaresolverr_url()).hostname not in ("127.0.0.1", "localhost")
     if flare_first:
         yield _resolve_with_flaresolverr
     if is_local() and not _is_android():
@@ -1275,9 +1278,9 @@ def _automatic_order():
         alive = _local_app_open()
     else:
         alive = _raw_test_connection()[0]
-    if alive or (_is_android() and is_local()):
+    if alive or not flare or (_is_android() and is_local()):
         yield _resolve_with_app
-    if not flare_first:
+    if flare and not flare_first:
         yield _resolve_with_flaresolverr
 
 

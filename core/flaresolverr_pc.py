@@ -47,10 +47,13 @@ SIZES = {WINDOWS: "circa 400 MB da scaricare, 850 MB sul disco", LINUX: "circa 2
          DOCKER: "immagine Docker ufficiale, alcune centinaia di MB"}
 NO_XVFB = "Su Linux FlareSolverr ha bisogno di Xvfb.\nInstallalo e riprova (per esempio: sudo apt install xvfb)."
 START_TIMEOUT = 90
+# dopo un download fallito non si ripropone per questi secondi: basta per finire la ricerca in corso
+FAILED_PAUSE = 180
 # impostazione "Finestra di FlareSolverr"
 WINDOW_ASK, WINDOW_HIDDEN, WINDOW_VISIBLE = "Chiedi", "Nascosta", "Visibile"
 # proprieta della finestra Home: durano fino alla chiusura di Kodi, anche tra una ricerca e l'altra
 PROP_DECLINED = "s4me_flaresolverr_declined"
+PROP_FAILED = "s4me_flaresolverr_failed"
 PROP_CHOSEN = "s4me_flaresolverr_chosen"
 PROP_PROBLEM = "s4me_flaresolverr_problem"
 
@@ -147,6 +150,22 @@ def uses_folder():
     return kind() in (WINDOWS, LINUX) or (kind() is None and _linux_x64())
 
 
+def sync_settings():
+    """Le righe di FlareSolverr su questo PC si vedono sempre, tranne dove il programma non puo girare (Android, ARM).
+    Predefinito cancella sia questo segno sia la cartella: il servizio li controlla all'avvio e a ogni modifica.
+    Aggiorna anche la riga Installa / Rimuovi. Ritorna True se FlareSolverr c'era e non c'e piu."""
+    hidden = not uses_folder()
+    if bool(config.get_setting("s4me_flaresolverr_hidden")) != hidden:
+        config.set_setting("s4me_flaresolverr_hidden", hidden)
+    if not hidden and not config.get_setting("s4me_flaresolverr_dir"):
+        # cartella predefinita: cosi il percorso si vede nella riga delle impostazioni
+        config.set_setting("s4me_flaresolverr_dir", config.get_data_path().rstrip("\\/"))
+    before, now = bool(config.get_setting("s4me_flaresolverr_installed")), bool(exe_path())
+    if before != now:
+        config.set_setting("s4me_flaresolverr_installed", now)
+    return before and not now
+
+
 def _supported():
     return kind() is not None
 
@@ -171,16 +190,32 @@ def _base_dir():
     return os.path.join(chosen, "FlareSolverr")
 
 
+def _nearest_dir(path):
+    """La cartella, o la prima esistente risalendo. None se manca anche il disco (per esempio una chiavetta tolta)."""
+    path = os.path.normpath(path)
+    while not os.path.isdir(path):
+        parent = os.path.dirname(path)
+        if parent == path:
+            return None
+        path = parent
+    return path
+
+
+def _set_dir(path):
+    """Salva la cartella. La modifica arriva anche al servizio: il segno gli dice che qui ci pensa gia il chiamante."""
+    if os.path.normpath(path) != os.path.normpath(config.get_setting("s4me_flaresolverr_dir", default="") or "."):
+        xbmcgui.Window(10000).setProperty(PROP_CHOSEN, os.path.normpath(path))
+    config.set_setting("s4me_flaresolverr_dir", path.rstrip("\\/") if len(path) > 3 else path)
+
+
 def choose_folder():
     """Fa scegliere dove salvare ed eseguire FlareSolverr. Ritorna False se l'utente annulla."""
+    # la cartella salvata puo non esistere piu: si parte da una che esiste
     path = xbmcgui.Dialog().browse(3, "Dove si trova FlareSolverr, o dove scaricarlo", "files", "", False, True,
-                                   _chosen_dir())
+                                   _nearest_dir(_chosen_dir()) or config.get_data_path())
     if not path:
         return False
-    # la modifica arriva anche al servizio: qui il download lo gestisce il chiamante, il servizio non deve chiedere di nuovo
-    if os.path.normpath(path) != os.path.normpath(config.get_setting("s4me_flaresolverr_dir", default="") or "."):
-        xbmcgui.Window(10000).setProperty(PROP_CHOSEN, "1")
-    config.set_setting("s4me_flaresolverr_dir", path.rstrip("\\/") if len(path) > 3 else path)
+    _set_dir(path)
     logger.info("S4Me: FlareSolverr, cartella scelta: %s" % path)
     return True
 
@@ -197,9 +232,11 @@ def exe_path():
     chosen = _chosen_dir()
     for first in ("", "FlareSolverr", "flaresolverr", ASSETS[kind()].split(".")[0]):
         for second in ("", "flaresolverr"):
-            path = os.path.join(chosen, first, second, _exe_name())
-            if os.path.isfile(path):
-                return os.path.normpath(path)
+            folder = os.path.join(chosen, first, second)
+            # senza le sue cartelle il programma non parte: una copia rimasta a meta vale come mancante
+            if os.path.isfile(os.path.join(folder, _exe_name())) and \
+                    any(os.path.isdir(os.path.join(folder, name)) for name in ("_internal", "chrome")):
+                return os.path.normpath(os.path.join(folder, _exe_name()))
     return None
 
 
@@ -222,6 +259,10 @@ def container():
 
 def is_installed():
     return bool(exe_path() or container())
+
+
+def _default_dir():
+    return os.path.normpath(_chosen_dir()) == os.path.normpath(config.get_data_path())
 
 
 def is_ready(url):
@@ -422,6 +463,7 @@ def download():
         stop_ours()
         _install(source, base)
         logger.info("S4Me: FlareSolverr installato in %s" % base)
+        sync_settings()
         return True
     except Exception as e:
         logger.error("S4Me: FlareSolverr, download fallito: %s" % e)
@@ -543,9 +585,10 @@ def stop_ours():
         pass
 
 
-def start_with_kodi():
+def start_with_kodi(lost=False):
     """All'apertura di Kodi: avvia FlareSolverr se e scelto nelle impostazioni ed e gia su questo PC.
-    Qui non si propone di scaricarlo: lo fa ensure_running quando un sito lo richiede."""
+    Qui non si propone di scaricarlo: lo fa ensure_running quando un sito lo richiede.
+    lost: era installato ed e sparito, per esempio cancellato a mano o su un disco scollegato."""
     try:
         from core import s4me_assistant
         url = s4me_assistant.get_flaresolverr_url()
@@ -553,8 +596,13 @@ def start_with_kodi():
                 or not _is_this_pc(urlparse(url).hostname):
             return
         with _lock:
-            if not _is_running(url) and is_installed():
+            if _is_running(url):
+                return
+            if is_installed():
                 _start(url, quiet=True)
+            elif lost:
+                logger.info("S4Me: FlareSolverr non trovato in %s" % _chosen_dir())
+                _notify("Non si trova più in %s. Puoi reinstallarlo dalle impostazioni di S4Me" % _chosen_dir(), 10000)
     except Exception:
         import traceback
         logger.error(traceback.format_exc())
@@ -644,67 +692,169 @@ def ensure_running(url):
             if window.getProperty(PROP_DECLINED):
                 logger.info("S4Me: FlareSolverr non scaricato, rifiutato in questa sessione di Kodi")
                 return
+            if time.time() - float(window.getProperty(PROP_FAILED) or 0) < FAILED_PAUSE:
+                logger.info("S4Me: FlareSolverr, download appena fallito, non lo ripropongo subito")
+                return
             logger.info("S4Me: FlareSolverr non scaricato, chiedo il permesso")
             # senza risposta entro 30 secondi vale "No": la ricerca non resta in attesa
+            lost = "" if kind() == DOCKER or _default_dir() else "FlareSolverr non si trova in %s.\n" % _chosen_dir()
             choice = xbmcgui.Dialog().yesnocustom(
                 "Verifica Cloudflare",
-                "Alcuni siti chiedono una verifica. Puoi usare FlareSolverr su questo PC (%s; se lo hai gia, scegli la "
+                lost + "Alcuni siti chiedono una verifica. Puoi usare FlareSolverr su questo PC (%s; se lo hai gia, scegli la "
                 "sua cartella) oppure l'app S4Me Assistant su un telefono o una Fire Stick." % SIZES[kind()],
                 customlabel="Usa l'app", nolabel="Non ora", yeslabel="FlareSolverr", autoclose=30000)
             if choice == 2 and _use_app_instead():
                 return
-            if choice != 1 or not (kind() == DOCKER or choose_folder()) or not (exe_path() or download()):
-                logger.info("S4Me: FlareSolverr, scaricamento rifiutato o non riuscito")
+            if choice != 1 or not (kind() == DOCKER or choose_folder()):
+                logger.info("S4Me: FlareSolverr, scaricamento rifiutato")
                 window.setProperty(PROP_DECLINED, "1")
+                return
+            if not (exe_path() or download()):
+                window.setProperty(PROP_FAILED, str(time.time()))
                 return
         _start(url)
 
 
+def _forget():
+    """L'utente ha scelto di nuovo: i rifiuti e gli errori di prima non valgono piu."""
+    window = xbmcgui.Window(10000)
+    for name in (PROP_DECLINED, PROP_FAILED, PROP_PROBLEM):
+        window.clearProperty(name)
+
+
 def download_from_settings():
-    """Pulsante nelle impostazioni."""
+    """Riga "Installa FlareSolverr". Funziona qualunque cartella sia salvata, anche se non esiste piu."""
     if not _supported():
         xbmcgui.Dialog().ok(TITLE, NO_XVFB if _linux_x64() else
                             "Il download è per Windows e Linux a 64 bit. Su Raspberry, altri ARM e Mac serve Docker.\n"
                             "Su Fire Stick e Android usa S4Me Assistant oppure l'indirizzo di un FlareSolverr "
                             "su un altro computer.")
         return
-    if is_installed() and not xbmcgui.Dialog().yesno(TITLE, "FlareSolverr è già scaricato. Lo scarico di nuovo?\n"
-                                                    "Se e aperto, chiudilo prima."):
+    _forget()
+    if kind() == DOCKER:
+        if xbmcgui.Dialog().yesno(TITLE, "Scarico l'immagine Docker (%s)?" % SIZES[DOCKER]) and download():
+            _ready()
         return
     before = exe_path()
-    if not (kind() == DOCKER or choose_folder()):
+    if before:
+        text = "FlareSolverr è in %s.\nLo scarico di nuovo nella stessa cartella?" % os.path.dirname(before)
+    else:
+        text = "FlareSolverr non si trova in %s.\n" % _chosen_dir()
+        if _nearest_dir(_chosen_dir()):
+            text += "Lo scarico in %s?" % _base_dir()
+        else:
+            text += "Quel disco non c'è: lo scarico nella cartella di S4Me?"
+    # 1 = scarica, 2 = altra cartella
+    choice = xbmcgui.Dialog().yesnocustom(TITLE, "%s\nServono %s." % (text, SIZES[kind()]), customlabel="Altra cartella",
+                                          nolabel="Annulla", yeslabel="Scarica")
+    if choice == 2:
+        if not choose_folder():
+            return
+        if exe_path() and exe_path() != before:
+            _found()
+            return
+    elif choice != 1:
         return
-    if exe_path() and exe_path() != before:
-        _found()
-    elif download():
-        xbmcgui.Window(10000).clearProperty(PROP_DECLINED)
-        xbmcgui.Dialog().ok(TITLE, "FlareSolverr è pronto.\nSi avvia da solo quando serve.")
+    elif not _nearest_dir(_chosen_dir()):
+        _set_dir(config.get_data_path())
+    if download():
+        _ready()
+
+
+def _remove(folder):
+    """Elimina solo i file di FlareSolverr; le cartelle se ne vanno solo se restano vuote. Alza un errore, senza aver
+    toccato niente, se il programma e aperto."""
+    exe, internal = os.path.join(folder, _exe_name()), os.path.join(folder, "_internal")
+    old = internal + ".s4me_old"
+    shutil.rmtree(old, ignore_errors=True)
+    limit = time.time() + 15
+    while True:
+        try:
+            os.rename(internal, old)  # con il programma aperto non riesce
+            try:
+                os.remove(exe)
+            except Exception:
+                os.rename(old, internal)
+                raise
+            break
+        except Exception:
+            if time.time() > limit:
+                raise
+            time.sleep(0.5)  # appena chiuso: il sistema sta ancora liberando i file
+    shutil.rmtree(old, ignore_errors=True)
+    log = os.path.join(folder, "flaresolverr.log")
+    if os.path.isfile(log):
+        os.remove(log)
+    while os.path.basename(folder).lower() in ("flaresolverr", ASSETS[kind()].split(".")[0]) and not os.listdir(folder):
+        os.rmdir(folder)
+        folder = os.path.dirname(folder)
+
+
+def remove_from_settings():
+    """Riga "Rimuovi FlareSolverr"."""
+    exe = exe_path()
+    if not exe:
+        sync_settings()
+        xbmcgui.Dialog().ok(TITLE, "FlareSolverr non si trova in %s.\nNon c'è niente da rimuovere." % _chosen_dir())
+        return
+    folder = os.path.dirname(exe)
+    if not os.path.isdir(os.path.join(folder, "_internal", "chrome")):
+        xbmcgui.Dialog().ok(TITLE, "Questa versione va cancellata a mano. Si trova in %s" % folder)
+        return
+    if not xbmcgui.Dialog().yesno(TITLE, "Elimino FlareSolverr da %s?\nGli altri file nella cartella restano. Puoi "
+                                         "reinstallarlo quando vuoi." % folder):
+        return
+    with _lock:
+        stop_ours()
+        try:
+            _remove(folder)
+        except Exception as e:
+            logger.error("S4Me: FlareSolverr, rimozione non riuscita: %s" % e)
+            sync_settings()
+            xbmcgui.Dialog().ok(TITLE, "Rimozione non riuscita. Se FlareSolverr è aperto, chiudilo e riprova.\n%s" % e)
+            return
+        sync_settings()
+    _forget()
+    logger.info("S4Me: FlareSolverr rimosso da %s" % folder)
+    xbmcgui.Dialog().ok(TITLE, "FlareSolverr è stato rimosso.")
+
+
+def _ready():
+    """Appena installato: si avvia subito, senza aspettare la prossima apertura di Kodi."""
+    _forget()
+    start_with_kodi()
+    xbmcgui.Dialog().ok(TITLE, "FlareSolverr è pronto.\nSi avvia da solo insieme a Kodi.")
 
 
 def _found():
-    xbmcgui.Window(10000).clearProperty(PROP_DECLINED)
+    _forget()
+    sync_settings()
     logger.info("S4Me: FlareSolverr trovato in %s" % exe_path())
-    xbmcgui.Dialog().ok(TITLE, "Trovato in %s\nSi avvia da solo quando serve." % os.path.dirname(exe_path()))
+    start_with_kodi()
+    xbmcgui.Dialog().ok(TITLE, "Trovato in %s\nSi avvia da solo insieme a Kodi." % os.path.dirname(exe_path()))
 
 
-def folder_changed():
+def folder_changed(previous=""):
     """Scelta una nuova cartella nelle impostazioni: se FlareSolverr c'e lo si usa, altrimenti offre di scaricarlo li."""
-    chosen = (config.get_setting("s4me_flaresolverr_dir", default="") or "").strip()
-    if not chosen or os.path.normpath(chosen) == os.path.normpath(config.get_data_path()):
-        return  # cartella predefinita: il download si propone da solo alla prima ricerca che lo richiede
+    if not previous and _default_dir():
+        return  # la cartella predefinita l'ha scritta il servizio, non l'utente
     window = xbmcgui.Window(10000)
-    if window.getProperty(PROP_CHOSEN):
-        window.clearProperty(PROP_CHOSEN)
+    ours = window.getProperty(PROP_CHOSEN)
+    window.clearProperty(PROP_CHOSEN)
+    if ours and ours == os.path.normpath(_chosen_dir()):
         return
+    _forget()
     if kind() is None and _linux_x64():
         xbmcgui.Dialog().ok(TITLE, NO_XVFB)
         return
     if not uses_folder():
         return
+    from core import s4me_assistant
+    if _default_dir() and (not s4me_assistant.is_enabled() or s4me_assistant.get_cf_method() == "app"):
+        return  # tornati ai valori predefiniti, senza FlareSolverr: niente da proporre
     if exe_path():
         _found()
         return
     if xbmcgui.Dialog().yesno(TITLE, "FlareSolverr non è in questa cartella (%s).\nLo scarico adesso?" % SIZES[kind()]):
         if download():
-            xbmcgui.Window(10000).clearProperty(PROP_DECLINED)
-            xbmcgui.Dialog().ok(TITLE, "FlareSolverr è pronto.\nSi avvia da solo quando serve.")
+            _ready()

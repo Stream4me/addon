@@ -189,7 +189,7 @@
     <category label="S4Me Assistant">
         <setting label="S4Me Assistant" type="lsep"/>
         <setting id="s4me_enabled" type="bool" label="Abilita bypass Cloudflare" default="false"/>
-        <setting id="s4me_cf_method" type="select" lvalues="90030|90031|90032" label="Metodo" default="0" visible="eq(-1,true)"/>
+        <setting id="s4me_cf_method" type="select" lvalues="90030|90031|90032" label="Metodo" default="2" visible="eq(-1,true)"/>
         <setting id="s4me_remote_ip" type="text" label="Indirizzo S4Me Assistant (IP:porta, 127.0.0.1:8787 se sullo stesso dispositivo)" default="127.0.0.1:8787" visible="eq(-2,true)" enable="!eq(-1,1)"/>
         <setting id="s4me_flaresolverr_url" type="text" label="Indirizzo di FlareSolverr" default="http://127.0.0.1:8191/v1" visible="eq(-3,true)" enable="!eq(-2,0)"/>
         <setting id="s4me_open_app" type="action" label="Apri S4Me Assistant" action="RunPlugin(plugin://plugin.video.s4me/?eyJhY3Rpb24iOiJzNG1lX29wZW5fYXBwIiwiY2hhbm5lbCI6InNldHRpbmcifQ==)" visible="eq(-4,true)" enable="!eq(-3,1)"/>
@@ -197,8 +197,11 @@
         <setting id="s4me_clear_cookies" type="action" label="Elimina tutti i cookie (S4Me e app)" action="RunPlugin(plugin://plugin.video.s4me/?eyJhY3Rpb24iOiJzNG1lX2NsZWFyX2Nvb2tpZXMiLCJjaGFubmVsIjoic2V0dGluZyJ9)" visible="eq(-6,true)"/>
         <setting id="s4me_download_apk" type="action" label="Scarica l'APK in Download/kodi_apk" action="RunPlugin(plugin://plugin.video.s4me/?eyJhY3Rpb24iOiJzNG1lX2Rvd25sb2FkX2FwayIsImNoYW5uZWwiOiJzZXR0aW5nIn0=)" visible="eq(-7,true)" enable="!eq(-6,1)"/>
         <setting id="s4me_show_qr" type="action" label="Mostra QR code dell'APK" action="RunPlugin(plugin://plugin.video.s4me/?eyJhY3Rpb24iOiJzNG1lX3Nob3dfcXIiLCJjaGFubmVsIjoic2V0dGluZyJ9)" visible="eq(-8,true)"/>
-        <setting id="s4me_flaresolverr_here" type="bool" default="false" visible="false"/>
-        <setting id="s4me_flaresolverr_dir" type="folder" source="auto" option="writeable" label="Cartella di FlareSolverr" default="" visible="eq(-1,true) + eq(-10,true)"/>
-        <setting id="s4me_flaresolverr_window" type="select" values="Chiedi|Nascosta|Visibile" label="Finestra di FlareSolverr" default="Chiedi" visible="eq(-2,true) + eq(-11,true)"/>
+        <setting id="s4me_flaresolverr_hidden" type="bool" default="false" visible="false"/>
+        <setting id="s4me_flaresolverr_installed" type="bool" default="false" visible="false"/>
+        <setting id="s4me_flaresolverr_dir" type="folder" source="auto" option="writeable" label="Cartella di FlareSolverr" default="" visible="eq(-2,false) + eq(-11,true)"/>
+        <setting id="s4me_flaresolverr_install" type="action" label="Installa FlareSolverr" action="RunPlugin(plugin://plugin.video.s4me/?eyJhY3Rpb24iOiJzNG1lX2Rvd25sb2FkX2ZsYXJlc29sdmVyciIsImNoYW5uZWwiOiJzZXR0aW5nIn0=)" visible="eq(-3,false) + eq(-2,false) + eq(-12,true)"/>
+        <setting id="s4me_flaresolverr_remove" type="action" label="Rimuovi FlareSolverr" action="RunPlugin(plugin://plugin.video.s4me/?eyJhY3Rpb24iOiJzNG1lX3JlbW92ZV9mbGFyZXNvbHZlcnIiLCJjaGFubmVsIjoic2V0dGluZyJ9)" visible="eq(-4,false) + eq(-3,true) + eq(-13,true)"/>
+        <setting id="s4me_flaresolverr_window" type="select" values="Chiedi|Nascosta|Visibile" label="Finestra di FlareSolverr" default="Chiedi" visible="eq(-5,false) + eq(-14,true)"/>
     </category>
 </settings>

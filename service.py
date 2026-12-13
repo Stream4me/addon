@@ -404,13 +404,15 @@ class AddonMonitor(xbmc.Monitor):
             if self.settings_pre.get('downloadenabled') != settings_post.get('downloadenabled'):
                 platformtools.itemlist_refresh()
 
-            if self.settings_pre.get("s4me_flaresolverr_dir", "") != settings_post.get("s4me_flaresolverr_dir", ""):
-                # scelta una cartella per FlareSolverr: se non c'e ancora lo si scarica li
-                try:
-                    from core import flaresolverr_pc
-                    threading.Thread(target=flaresolverr_pc.folder_changed).start()
-                except Exception:
-                    logger.error(traceback.format_exc())
+            try:
+                from core import flaresolverr_pc
+                flaresolverr_pc.sync_settings()
+                folder_pre = self.settings_pre.get("s4me_flaresolverr_dir", "")
+                if folder_pre != settings_post.get("s4me_flaresolverr_dir", ""):
+                    # scelta una cartella per FlareSolverr: se non c'e ancora lo si scarica li
+                    threading.Thread(target=flaresolverr_pc.folder_changed, args=(folder_pre,)).start()
+            except Exception:
+                logger.error(traceback.format_exc())
 
             # backup settings
             filetools.copy(os.path.join(config.get_data_path(), "settings.xml"),
@@ -494,16 +496,11 @@ if __name__ == "__main__":
     # impostazione nascosta: la cartella di FlareSolverr nelle impostazioni si vede solo dove si puo scaricare
     try:
         from core import flaresolverr_pc
-        here = flaresolverr_pc.uses_folder()
-        if bool(config.get_setting("s4me_flaresolverr_here")) != here:
-            config.set_setting("s4me_flaresolverr_here", here)
+        lost = flaresolverr_pc.sync_settings()
         # pronto prima della prima ricerca; si chiude con Kodi, alla fine di questo file
-        flare = threading.Thread(target=flaresolverr_pc.start_with_kodi)
+        flare = threading.Thread(target=flaresolverr_pc.start_with_kodi, args=(lost,))
         flare.daemon = True
         flare.start()
-        if here and not config.get_setting("s4me_flaresolverr_dir"):
-            # cartella predefinita: cosi il percorso si vede nella riga delle impostazioni
-            config.set_setting("s4me_flaresolverr_dir", config.get_data_path().rstrip("\\/"))
     except Exception:
         logger.error(traceback.format_exc())
 
