@@ -350,6 +350,7 @@ def login_trakt():
     if is_logged_in():
         # le impostazioni si chiudono senza riaprirle: riaperte da qui, su Android restava sotto la finestra vecchia
         _close_settings_dialog()
+        config.set_setting('trakt_sync', True)
         update_username(force=True)
         from platformcode import platformtools
         # dopo un aggiornamento senza riavvio Kodi non ha ancora il testo nuovo: avviso senza nome
@@ -462,11 +463,17 @@ def _auth_failed():
     _set(auth_fail_trakt=str(int(time.time())))
 
 
+def _in_widget():
+    # lista caricata da un widget della schermata principale: niente finestre, comparirebbero da sole
+    from platformcode import platformtools
+    return platformtools.get_window() == 'WINDOW_HOME'
+
+
 def auth_trakt(manual=False):
     # Il launcher chiama questa funzione a ogni lista finche manca il token:
     # dopo un errore si attende prima di riprovare, per non martellare Trakt.
     # Dopo l'uscita voluta dall'account (logout_trakt) non riparte da sola: solo con l'accesso dal menu (manual)
-    if not manual and _get("logged_out_trakt"):
+    if not manual and (_get("logged_out_trakt") or _in_widget()):
         return
     if _auth_in_cooldown():
         return
@@ -1121,6 +1128,8 @@ def update_trakt_data(mediatype, trakt_data):
 
 def ask_install_script():
     logger.debug()
+    if _in_widget():
+        return
 
     from platformcode import platformtools
 
@@ -1280,7 +1289,9 @@ def get_resume(item, local_time, local_seconds=0):
     # video e' partito (vedi _adjust_resume)
     global _playback_node, _resume_pending
     _resume_pending = None
-    if not _resume_on() or not _get_token():
+    # item.trakt_pausa: titolo aperto da "Continua a guardare", riprende da Trakt anche con la voce disattivata
+    own = item.trakt_pausa or None
+    if not (_resume_on() or own) or not _get_token():
         return None
     try:
         info = item.infoLabels
@@ -1290,14 +1301,16 @@ def get_resume(item, local_time, local_seconds=0):
         if _playback_node is None:
             _playback_node = _load_node()
         node = _playback_node
-        playback = node.get('playback') or {}
+        playback = (node.get('playback') or {}) if _resume_on() else {}
         if info.get('mediatype') == 'movie':
             kind, season, episode = 'movies', None, None
             entry = (playback.get('movies') or {}).get(tmdb)
         else:
             kind, season, episode = 'shows', int(info.get('season')), int(info.get('episode'))
             entry = ((playback.get('shows') or {}).get(tmdb) or {}).get('%dx%d' % (season, episode))
-        if kind not in playback:
+        if own and (not entry or own[1] > entry[1]):
+            entry = own
+        elif kind not in playback:
             return None
         if not entry or not 0 < entry[0] < _watched_ratio() * 100:
             return 0
@@ -1369,19 +1382,24 @@ def show_progress(info, local_points):
 
 def _pause_local(kind, tmdb, season, episode, progress):
     # Mette subito nella cache la pausa del video in corso: la lista la mostra senza aspettare Trakt, che poi la conferma
+    # (anche "Continua a guardare", che non dipende da "Riprendi la visione da Trakt")
     global _playback_node
-    if not _resume_on() or not 1 <= progress < _watched_ratio() * 100:
+    if not 1 <= progress < _watched_ratio() * 100:
         return
     locked = False
     try:
         locked = _sync_lock.acquire(True, 5)
         node = _load_node()
         box = (node.get('playback') or {}).get(kind)
-        if not _get_token() or not isinstance(box, dict):    # dati mai scaricati: ci pensa sync_if_changed
+        resume = _resume_on()
+        if not _get_token() or (resume and not isinstance(box, dict)):    # dati mai scaricati: ci pensa sync_if_changed
             return
         value = [round(progress, 2), int(time.time())]
-        _set_pause(node, kind, tmdb, season, episode, value)
-        node['paused'] = [e for e in node.get('paused') or [] if e[:4] != [kind, tmdb, season, episode]]
+        if resume:
+            _set_pause(node, kind, tmdb, season, episode, value)
+        # senza la ripresa da Trakt nessuno toglie le pause scadute: si scartano qui
+        node['paused'] = [e for e in node.get('paused') or [] if e[:4] != [kind, tmdb, season, episode]
+                          and (resume or value[1] - e[5] <= PAUSE_TTL)]
         node['paused'].append([kind, tmdb, season, episode] + value)
         _save_node(node)
         _playback_node = None
@@ -1491,6 +1509,8 @@ def save_listing(itemlist):
     # senza rifare lo scraping del canale: come TMDb Helper, che ridisegna da dati gia in cache.
     # Da chiamare DOPO render_items: la lista e' gia visibile.
     try:
+        if any(it.lista_trakt for it in itemlist if isinstance(it, Item)):
+            return                                   # queste liste cambiano dopo ogni visione: si rifanno sempre
         items = [it.tourl() for it in itemlist if isinstance(it, Item)]
         if not items:
             return
@@ -2144,6 +2164,84 @@ def update_all(full=True):
             if not refreshed or _watched_snapshot() != shown:
                 _refresh_when_ready(expected=folder)
             return
+
+
+# ---------- Liste del canale TMDb: "Continua a guardare" e "Prossimi episodi" ----------
+# Come in TMDb Helper: le pause di Trakt dalla piu recente, e il primo episodio da vedere di ogni serie iniziata
+
+NEXT_LIMIT = 50
+
+
+def is_active():
+    # vero con l'accesso fatto e la sincronizzazione accesa
+    return bool(config.get_setting('trakt_sync')) and is_logged_in()
+
+
+def is_watched(tmdb, season=None, episode=None):
+    return _is_marked(_load_node(), 'movies' if episode is None else 'shows', str(tmdb), season, episode)
+
+
+def _hidden_shows():
+    # id TMDB delle serie abbandonate o nascoste su Trakt: i prossimi episodi le escludono gia, le pause no
+    hidden = set()
+    for section in ('dropped', 'progress_watched'):
+        for it in _fetch_all('/users/hidden/%s' % section, {'type': 'show'}, 100) or []:
+            hidden.add(str(((it.get('show') or {}).get('ids') or {}).get('tmdb')))
+    return hidden
+
+
+def continue_watching():
+    # Film ed episodi lasciati a meta: [{'tmdb', 'season', 'episode', 'pausa': [percentuale, data]}], dal piu recente.
+    # Di ogni serie solo l'episodio in pausa piu recente. Lista vuota se Trakt non risponde
+    items = _fetch_all('/sync/playback', {}, 100)
+    if items is None:
+        logger.error('Trakt: titoli in pausa non disponibili')
+        return []
+    sync_if_changed()
+    node = _load_node()
+    node['playback'] = {'movies': _parse_playback([x for x in items if x.get('movie')], 'movies'),
+                        'shows': _parse_playback([x for x in items if x.get('show')], 'shows')}
+    # le pause appena fatte che Trakt non ha ancora registrato (node non si salva)
+    for kind in ('movies', 'shows'):
+        _apply_paused(node, kind)
+    found = [{'tmdb': tmdb, 'season': None, 'episode': None, 'pausa': value}
+             for tmdb, value in node['playback']['movies'].items()
+             if not _is_marked(node, 'movies', tmdb, None, None)]
+    hidden = _hidden_shows() if node['playback']['shows'] else ()
+    for tmdb, episodes in node['playback']['shows'].items():
+        if tmdb in hidden:
+            continue
+        paused = []
+        for key, value in episodes.items():
+            season, episode = [int(n) for n in key.split('x')]
+            if not _is_marked(node, 'shows', tmdb, season, episode):
+                paused.append({'tmdb': tmdb, 'season': season, 'episode': episode, 'pausa': value})
+        if paused:
+            found.append(max(paused, key=lambda x: x['pausa'][1]))
+    return sorted([x for x in found if x['tmdb'].isdigit()], key=lambda x: x['pausa'][1], reverse=True)
+
+
+def next_episodes(page=1):
+    # Primo episodio da vedere delle serie iniziate: ([{'tmdb', 'season', 'episode'}], altre pagine si o no), dalla serie
+    # vista piu di recente. Lista vuota se Trakt non risponde
+    res = _api_get('/sync/progress/up_next_nitro', {'intent': 'continue', 'limit': NEXT_LIMIT, 'page': page})
+    if not res or res[0] != 200 or not isinstance(res[1], list):
+        logger.error('Trakt: prossimi episodi non disponibili')
+        return [], False
+    sync_if_changed(['shows'])
+    found = []
+    for it in res[1]:
+        try:
+            progress = it['progress']
+            episode = progress['next_episode']
+            if _epoch(episode.get('first_aired')) > time.time():
+                continue                             # non ancora uscito
+            found.append(({'tmdb': str(int(it['show']['ids']['tmdb'])), 'season': int(episode['season']),
+                           'episode': int(episode['number'])}, _epoch(progress.get('last_watched_at'))))
+        except (KeyError, TypeError, ValueError):
+            continue
+    found.sort(key=lambda x: x[1], reverse=True)
+    return [x[0] for x in found], len(res[1]) >= NEXT_LIMIT
 
 
 # ---------- Dati di visione: eliminare, salvare e ripristinare ----------
