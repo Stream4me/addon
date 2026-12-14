@@ -293,6 +293,7 @@ def peliculas(item):
             plot=plot,
             url=url,
             video_id=video_id,
+            resume_id='mediasetplay:' + video_id if video_id else '',   # punto di visione e spunta senza TMDB
             seriesid=it.get('seriesTvSeasons', it.get('id', '')),
             disable_videolibrary=True,
             forcethumb=True
@@ -364,7 +365,8 @@ def episodios(item):
             forcethumb=True,
             contentType='episode',
             action='findvideos',
-            video_id=it['guid']
+            video_id=it['guid'],
+            resume_id='mediasetplay:' + it['guid']
         ))
 
     return itemlist
