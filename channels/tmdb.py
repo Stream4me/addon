@@ -105,8 +105,7 @@ GRUPPI = [
 # Icone delle voci di menu: S4Me le sceglie dal titolo (support.thumb con un Item), come fa per i canali con
 # @support.menu. Per le poche voci che quel riconoscimento non copre si indica l'icona a mano.
 ICONE_A_MANO = {'collezioni': 'movie', 'più apprezzati': 'top_rated', 'di tendenza': 'popular', 'persone': 'star',
-                'provider': 'on_the_air', 'entrate': 'top_rated', 'libreria': 'videolibrary', 'cronologia': 'update',
-                'continua': 'update', 'prossimi episodi': 'on_the_air'}
+                'provider': 'on_the_air', 'entrate': 'top_rated', 'libreria': 'videolibrary', 'cronologia': 'update'}
 
 
 def _icona(titolo):
@@ -160,10 +159,6 @@ def mainlist(item):
                 for c in ('movie', 'tvshow')]
     itemlist = [_cartella(item, 'Film', 'menu_film'), _cartella(item, 'Serie TV', 'menu_serie'),
                 _cartella(item, 'Cerca', 'menu_cerca')]
-    from core import trakt_tools
-    if trakt_tools.is_active():
-        itemlist += [_cartella(item, 'Continua a guardare', 'lista', 'trakt_continua'),
-                     _cartella(item, 'Prossimi episodi', 'lista', 'trakt_prossimi')]
     support.channel_config(item, itemlist)
     return itemlist
 
@@ -215,7 +210,7 @@ def gruppo(item):
 
 def _date(percorso):
     ora = datetime.now()
-    for chiave, giorni in (('{oggi}', 0), ('{fra7}', -7), ('{fa180}', 180), ('{fa365}', 365), ('{fa1095}', 1095)):
+    for chiave, giorni in (('{oggi}', 0), ('{fa180}', 180), ('{fa365}', 365), ('{fa1095}', 1095)):
         percorso = percorso.replace(chiave, (ora - timedelta(days=giorni)).strftime('%Y-%m-%d'))
     return percorso
 
@@ -480,15 +475,12 @@ def peliculas(item):
                    'collezioni': collezioni, 'cerca_collezioni': cerca_collezioni,
                    'scheda_collezione': collezione, 'filmografia_persona': filmografia,
                    'cerca_cartella': cerca_cartella, 'cerca_storico': cerca_storico, 'cerca_cancella': cerca_cancella,
-                   'calendario_libreria': calendario_libreria, 'in_onda_libreria': in_onda_libreria,
-                   'trakt_continua': trakt_continua, 'trakt_prossimi': trakt_prossimi}
+                   'calendario_libreria': calendario_libreria, 'in_onda_libreria': in_onda_libreria}
     if item.args in smistamento:
         return smistamento[item.args](item)
     if 'person' in (item.args or '').split('?')[0].split('/'):
         return persone(item)
     percorso = _date(item.args or ('movie/popular' if item.contentType == 'movie' else 'tv/popular'))
-    if 'with_crew=' in percorso:
-        return _film_diretti(item, percorso)
     tipo = 'movie' if 'movie' in percorso.split('?')[0] else 'tv'
     pagina = int(item.page or 1)
     itemlist = []
@@ -556,10 +548,6 @@ SCOPRI_ORDINI = [('Popolarità', 'popularity.desc', 'popularity.desc'), ('Voto',
                  ('Più recenti', 'primary_release_date.desc', 'first_air_date.desc'),
                  ('Più vecchi', 'primary_release_date.asc', 'first_air_date.asc'),
                  ('Titolo', 'title.asc', 'name.asc'), ('Entrate', 'revenue.desc', '')]
-SCOPRI_ETA = {'movie': ['T', '6+', '10+', '14+', '18+'], 'tv': ['T', 'VM14', 'VM18']}
-# piattaforme mostrate subito nella finestra (id TMDB), le altre sono in "Scegli..."
-SCOPRI_PIATTAFORME = [8, 119, 337, 350, 39, 29, 531, 1899, 222, 359, 109, 283, 300]
-SCOPRI_SCEGLI = 'Scegli...'
 # senza un minimo di voti l'ordine per voto mette in cima titoli votati da una o due persone
 SCOPRI_MINIMO_PER_VOTO = '200'
 
@@ -577,28 +565,15 @@ def _leggi_scoperte(tipo):
         return []
 
 
-def _scrivi_scoperte(tipo, elenco):
+def _salva_scoperta(tipo, nome, percorso):
     from core import channeltools
     try:
         dati = channeltools.get_channel_setting('scoperte', 'tmdb', {}) or {}
-        dati[tipo] = elenco[:MAX_SCOPERTE]
+        elenco = [x for x in dati.get(tipo, []) if x and x.get('percorso') != percorso]
+        dati[tipo] = ([{'nome': nome, 'percorso': percorso}] + elenco)[:MAX_SCOPERTE]
         channeltools.set_channel_setting('scoperte', dati, 'tmdb')
     except Exception:
         logger.error('tmdb: ricerca da scoprire non salvata')
-
-
-def _salva_scoperta(tipo, nuova, vecchia=''):
-    # nuova = {'nome', 'percorso', 'filtri'}; vecchia = percorso della ricerca modificata, che resta al suo posto
-    elenco = _leggi_scoperte(tipo)
-    posizione = 0
-    for n, s in enumerate(elenco):
-        if vecchia and s.get('percorso') == vecchia:
-            posizione = n
-            if s.get('rinominata'):
-                nuova = dict(nuova, nome=s['nome'], rinominata=True)
-    elenco = [s for s in elenco if s.get('percorso') not in (vecchia, nuova['percorso'])]
-    elenco.insert(posizione, nuova)
-    _scrivi_scoperte(tipo, elenco)
 
 
 def scopri_cartella(item):
@@ -612,10 +587,6 @@ def scopri_cartella(item):
     for s in salvate:
         itemlist.append(_voce(item, s['nome'], s['percorso']))
         itemlist[-1].thumbnail = support.thumb('search_genre')
-        itemlist[-1].tipo_scopri = tipo
-        itemlist[-1].context = [{'title': titolo, 'action': azione, 'channel': item.channel} for titolo, azione in
-                                (('Modifica', 'scopri_modifica'), ('Rinomina', 'scopri_rinomina'),
-                                 ('Cancella', 'scopri_cancella_una'))]
     itemlist.append(Item(channel=item.channel, title=support.typo('Cancella ricerche salvate', 'bold'),
                          action='peliculas', args='scopri_cancella', tipo_scopri=tipo,
                          thumbnail=support.thumb('delete'), folder=False))
@@ -636,177 +607,56 @@ def scopri_cancella(item):
     return None
 
 
-def _aggiorna_scoperte(tipo):
-    if _leggi_scoperte(tipo):
-        platformtools.itemlist_refresh()
-    else:
-        # ricaricata, la cartella ormai vuota aprirebbe subito i filtri
-        import xbmc
-        xbmc.executebuiltin('Action(ParentDir)')
-
-
-# Voci del menu contestuale di una ricerca salvata, riconosciuta dal suo percorso (item.args)
-
-def scopri_modifica(item):
-    tipo = item.tipo_scopri or 'movie'
-    salvata = next((s for s in _leggi_scoperte(tipo) if s.get('percorso') == item.args), {})
-    # le ricerche salvate prima di questa voce non hanno i filtri: la finestra parte vuota
-    nuova = _scopri_finestra(item, tipo, salvata.get('filtri') or {})
-    if nuova:
-        _salva_scoperta(tipo, nuova, item.args)
-        _aggiorna_scoperte(tipo)
-
-
-def scopri_rinomina(item):
-    tipo = item.tipo_scopri or 'movie'
-    elenco = _leggi_scoperte(tipo)
-    for s in elenco:
-        if s.get('percorso') == item.args:
-            nome = (platformtools.dialog_input(s['nome'], 'Rinomina') or '').strip()
-            if nome and nome != s['nome']:
-                s.update(nome=nome, rinominata=True)
-                _scrivi_scoperte(tipo, elenco)
-                _aggiorna_scoperte(tipo)
-            return
-
-
-def scopri_cancella_una(item):
-    tipo = item.tipo_scopri or 'movie'
-    _scrivi_scoperte(tipo, [s for s in _leggi_scoperte(tipo) if s.get('percorso') != item.args])
-    _aggiorna_scoperte(tipo)
-
-
 def _scopri_generi(tipo):
-    # [[id, nome]]
     try:
         dati = tmdb.Tmdb.get_json(_tmdb('genre/%s/list' % tipo)) or {}
     except Exception:
         logger.error('tmdb: generi non disponibili')
         dati = {}
-    return [[g['id'], g['name']] for g in sorted(dati.get('genres') or [], key=lambda x: x.get('name', ''))]
-
-
-def _scopri_piattaforme(tipo):
-    # [[id, nome]] delle piattaforme italiane: prima le principali, poi le altre in ordine alfabetico
-    try:
-        dati = tmdb.Tmdb.get_json(_tmdb('watch/providers/%s?watch_region=IT' % tipo)) or {}
-    except Exception:
-        logger.error('tmdb: provider non disponibili')
-        dati = {}
-    nomi = dict((p['provider_id'], p['provider_name'].strip()) for p in dati.get('results') or [])
-    principali = [[i, nomi.pop(i)] for i in SCOPRI_PIATTAFORME if i in nomi]
-    return principali, sorted(([i, n] for i, n in nomi.items()), key=lambda x: x[1].lower())
+    return sorted(dati.get('genres') or [], key=lambda x: x.get('name', ''))
 
 
 def scopri_nuova(item):
     tipo = item.tipo_scopri or 'movie'
-    nuova = _scopri_finestra(item, tipo, {})
-    if not nuova:
-        return None
-    _salva_scoperta(tipo, nuova)
-    return peliculas(item.clone(args=nuova['percorso'], page=1))
-
-
-# Filtri di una ricerca, salvati con id e valori di TMDB (non con la posizione negli elenchi, che puo cambiare):
-# genere, senza_genere, piattaforma, studio, attori, registi, parole = [[id, nome]]; testo_* = quello scritto a mano;
-# lingua, anno_da, anno_a, voto, numero_voti, eta, ordine = testo; in_onda = vero o falso
-
-def _scopri_finestra(item, tipo, filtri):
-    # finestra dei filtri, gia compilata se si modifica una ricerca. Restituisce {'nome', 'percorso', 'filtri'} o None
-    film = tipo == 'movie'
     generi_tmdb = _scopri_generi(tipo)
-    principali, altre = _scopri_piattaforme(tipo)
-    ordini = [[o[0], o[1 if film else 2]] for o in SCOPRI_ORDINI if o[1 if film else 2]]
-    controlli, valori, scelte = [], {}, {}
-
-    def elenco(chiave, etichetta, coppie):
-        # coppie (nome, valore): la finestra lavora con le posizioni
-        valore = filtri.get(chiave) or coppie[0][1]
-        valori[chiave] = next((n for n, c in enumerate(coppie) if c[1] == valore), 0)
-        scelte[chiave] = [c[1] for c in coppie]
-        controlli.append({'id': chiave, 'type': 'list', 'label': etichetta, 'default': 0,
-                          'lvalues': [c[0] for c in coppie], 'enabled': True, 'visible': True})
-
-    def multiplo(chiave, etichetta, vuoto, subito, tutte):
-        # un valore solo dall'elenco, oppure "Scegli..." per prenderne piu di uno dopo l'OK
-        scelti = filtri.get(chiave) or []
-        ids = [x[0] for x in subito]
-        voce = SCOPRI_SCEGLI
-        if len(scelti) == 1 and scelti[0][0] in ids:
-            valori[chiave] = ids.index(scelti[0][0]) + 2
-        else:
-            valori[chiave] = 1 if scelti else 0
-            if scelti:
-                voce = '%s (%s)' % (SCOPRI_SCEGLI, ', '.join(x[1] for x in scelti))
-        scelte[chiave] = {'subito': subito, 'tutte': tutte, 'titolo': etichetta}
-        controlli.append({'id': chiave, 'type': 'list', 'label': etichetta, 'default': 0,
-                          'lvalues': [vuoto, voce] + [x[1] for x in subito], 'enabled': True, 'visible': True})
-
-    def testo(chiave, etichetta):
-        valori[chiave] = filtri.get(chiave) or ''
-        controlli.append({'id': chiave, 'type': 'text', 'label': etichetta, 'default': '', 'enabled': True, 'visible': True})
-
-    multiplo('genere', 'Genere', 'Tutti', generi_tmdb, generi_tmdb)
-    multiplo('senza_genere', 'Genere da escludere', 'Nessuno', generi_tmdb, generi_tmdb)
-    multiplo('piattaforma', 'Piattaforma', 'Tutte', principali, principali + altre)
-    elenco('eta', 'Classificazione per età', [('Tutte', '')] + [(e, e) for e in SCOPRI_ETA[tipo]])
-    elenco('lingua', 'Lingua originale', SCOPRI_LINGUE)
-    testo('anno_da', 'Anno da (es. 1990)')
-    testo('anno_a', 'Anno a (es. 2010)')
-    elenco('voto', 'Voto minimo', SCOPRI_VOTI)
-    elenco('numero_voti', 'Numero minimo di voti', SCOPRI_NUMERO_VOTI)
-    if film:
-        testo('testo_attori', 'Attori, separati da virgola')
-        testo('testo_registi', 'Registi, separati da virgola')
-    testo('testo_parole', 'Parole chiave in inglese')
-    testo('testo_studio', 'Studio (es. Disney)' if film else 'Rete (es. Netflix)')
-    if not film:
-        valori['in_onda'] = bool(filtri.get('in_onda'))
-        controlli.append({'id': 'in_onda', 'type': 'bool', 'label': 'Con episodi in onda nei prossimi 7 giorni',
-                          'default': False, 'enabled': True, 'visible': True})
-    elenco('ordine', 'Ordina per', ordini)
-
-    contesto = Item(channel=item.channel, tipo_scopri=tipo, scopri_scelte=scelte, scopri_prima=filtri)
-    scelta = platformtools.show_channel_settings(list_controls=controlli, dict_values=valori, callback='scopri_filtri',
-                                                 caption='Da scoprire: %s' % ('Film' if film else 'Serie TV'), item=contesto)
-    return scelta if isinstance(scelta, dict) and scelta.get('percorso') else None
+    ordini = [o for o in SCOPRI_ORDINI if o[1 if tipo == 'movie' else 2]]
+    controlli = [
+        {'id': 'genere', 'type': 'list', 'label': 'Genere', 'default': 0,
+         'lvalues': ['Tutti'] + [g['name'] for g in generi_tmdb], 'enabled': True, 'visible': True},
+        {'id': 'senza_genere', 'type': 'list', 'label': 'Genere da escludere', 'default': 0,
+         'lvalues': ['Nessuno'] + [g['name'] for g in generi_tmdb], 'enabled': True, 'visible': True},
+        {'id': 'lingua', 'type': 'list', 'label': 'Lingua originale', 'default': 0,
+         'lvalues': [x[0] for x in SCOPRI_LINGUE], 'enabled': True, 'visible': True},
+        {'id': 'anno_da', 'type': 'text', 'label': 'Anno da (es. 1990)', 'default': '', 'enabled': True, 'visible': True},
+        {'id': 'anno_a', 'type': 'text', 'label': 'Anno a (es. 2010)', 'default': '', 'enabled': True, 'visible': True},
+        {'id': 'voto', 'type': 'list', 'label': 'Voto minimo', 'default': 0,
+         'lvalues': [x[0] for x in SCOPRI_VOTI], 'enabled': True, 'visible': True},
+        {'id': 'numero_voti', 'type': 'list', 'label': 'Numero minimo di voti', 'default': 0,
+         'lvalues': [x[0] for x in SCOPRI_NUMERO_VOTI], 'enabled': True, 'visible': True},
+        {'id': 'studio', 'type': 'text', 'label': 'Studio (es. Disney)' if tipo == 'movie' else 'Rete (es. Netflix)',
+         'default': '', 'enabled': True, 'visible': True},
+        {'id': 'ordine', 'type': 'list', 'label': 'Ordina per', 'default': 0,
+         'lvalues': [o[0] for o in ordini], 'enabled': True, 'visible': True},
+    ]
+    item.scopri_generi = [[g['id'], g['name']] for g in generi_tmdb]
+    item.scopri_ordini = [list(o) for o in ordini]
+    titolo = 'Da scoprire: %s' % ('Film' if tipo == 'movie' else 'Serie TV')
+    scelta = platformtools.show_channel_settings(list_controls=controlli, caption=titolo, callback='scopri_filtri',
+                                                 item=item)
+    if not scelta:
+        return None
+    if not isinstance(scelta, tuple):
+        return None
+    nome, percorso = scelta
+    _salva_scoperta(tipo, nome, percorso)
+    return peliculas(item.clone(args=percorso, page=1))
 
 
-def _scopri_scegli(titolo, coppie, prima):
-    # finestra a scelta multipla su [[id, nome]], con le scelte precedenti gia segnate. None se annullata o vuota
-    gia = [x[0] for x in prima or []]
-    scelti = platformtools.dialog_multiselect(titolo, [c[1] for c in coppie],
-                                              preselect=[n for n, c in enumerate(coppie) if c[0] in gia])
-    return [coppie[i] for i in scelti] if scelti else None
-
-
-def _scopri_nomi(testo, cosa):
-    # persone o parole chiave scritte a mano, separate da virgola: [[id, nome]], None se una non si trova.
-    # Vale il nome identico; se non c'e si sceglie tra i risultati di TMDB
-    trovati = []
-    for nome in [x.strip() for x in testo.split(',') if x.strip()]:
-        try:
-            dati = tmdb.Tmdb.get_json(_tmdb('search/%s?query=%s' % (cosa, quote(nome)))) or {}
-        except Exception:
-            dati = {}
-        risultati = [x for x in dati.get('results') or [] if x.get('id') and x.get('name')]
-        if not risultati:
-            platformtools.dialog_notification('TMDb', 'Nessun risultato per "%s"' % nome)
-            return None
-        scelto = next((x for x in risultati if x['name'].lower() == nome.lower()), None)
-        if not scelto and len(risultati) == 1:
-            scelto = risultati[0]
-        if not scelto:
-            etichette = []
-            for x in risultati:
-                opere = ', '.join(o.get('title') or o.get('name') or '' for o in (x.get('known_for') or [])[:2])
-                etichette.append('%s (%s)' % (x['name'], opere) if opere else x['name'])
-            n = platformtools.dialog_select('Risultati per "%s"' % nome, etichette)
-            if n < 0:
-                return None
-            scelto = risultati[n]
-        trovati.append([scelto['id'], scelto['name']])
-    return trovati
+def _scopri_valore(valori, chiave, posizione):
+    # la finestra restituisce i valori per id; per sicurezza si accetta anche la posizione del controllo
+    if chiave in valori:
+        return valori[chiave]
+    return valori.get(posizione)
 
 
 def _scopri_studi(testo, tipo):
@@ -831,115 +681,80 @@ def _scopri_studi(testo, tipo):
     risultati = sorted([r for r in risultati if r.get('id') and r.get('name')], key=lambda r: r['id'])[:30]
     if not risultati:
         platformtools.dialog_notification('TMDb', 'Nessuno studio trovato per "%s"' % testo)
-        return None
-    coppie = [[r['id'], r['name']] for r in risultati]
-    return coppie if len(coppie) == 1 else _scopri_scegli('Scegli uno o più risultati', coppie, [])
+        return None, ''
+    if len(risultati) == 1:
+        return [risultati[0]['id']], risultati[0]['name']
+    scelti = platformtools.dialog_multiselect('Scegli uno o più risultati', [r['name'] for r in risultati])
+    if not scelti:
+        return None, ''
+    return [risultati[i]['id'] for i in scelti], ', '.join(risultati[i]['name'] for i in scelti)
 
 
 def scopri_filtri(item, valori):
-    # chiamata dalla finestra con l'OK: dalle posizioni ai valori di TMDB. None se una scelta viene annullata o un nome
-    # non si trova: nessuna ricerca, invece di un elenco senza il filtro chiesto
     tipo = item.tipo_scopri or 'movie'
-    prima = item.scopri_prima or {}
-    filtri = {}
-    for chiave, scelte in (item.scopri_scelte or {}).items():
-        n = int(valori.get(chiave) or 0)
-        if isinstance(scelte, dict):
-            if n > 1:
-                filtri[chiave] = [scelte['subito'][n - 2]]
-            elif n == 1:
-                filtri[chiave] = _scopri_scegli(scelte['titolo'], scelte['tutte'], prima.get(chiave))
-                if not filtri[chiave]:
-                    return None
-        elif n or chiave == 'ordine':
-            filtri[chiave] = scelte[n]
-    for chiave in ('anno_da', 'anno_a'):
-        anno = str(valori.get(chiave) or '').strip()
-        if anno.isdigit() and len(anno) == 4:
-            filtri[chiave] = anno
-    if valori.get('in_onda'):
-        filtri['in_onda'] = True
-    for chiave, cerca in (('attori', lambda t: _scopri_nomi(t, 'person')), ('registi', lambda t: _scopri_nomi(t, 'person')),
-                          ('parole', lambda t: _scopri_nomi(t, 'keyword')), ('studio', lambda t: _scopri_studi(t, tipo))):
-        testo = str(valori.get('testo_' + chiave) or '').strip()
-        if not testo:
-            continue
-        # testo non cambiato: restano le scelte gia fatte
-        filtri[chiave] = prima.get(chiave) if testo == prima.get('testo_' + chiave) else cerca(testo)
-        if not filtri[chiave]:
-            return None
-        filtri['testo_' + chiave] = testo
-    nome, percorso = _scopri_percorso(tipo, filtri)
-    logger.info('tmdb: da scoprire %s -> %s' % (nome, percorso))
-    return {'nome': nome, 'percorso': percorso, 'filtri': filtri}
-
-
-def _scopri_percorso(tipo, filtri):
-    # (nome della ricerca, percorso discover di TMDB). Virgola = tutti insieme, barra = almeno uno
-    film = tipo == 'movie'
+    generi_tmdb = item.scopri_generi or []
+    ordini = item.scopri_ordini or [list(o) for o in SCOPRI_ORDINI]
     parametri, nomi = [], []
-    for chiave, parametro, unione, prefisso in (
-            ('genere', 'with_genres', ',', ''), ('senza_genere', 'without_genres', ',', 'senza '),
-            ('piattaforma', 'watch_region=IT&with_watch_providers', '|', 'su '), ('attori', 'with_cast', ',', 'con '),
-            ('registi', 'with_crew', ',', 'di '), ('parole', 'with_keywords', ',', ''),
-            ('studio', 'with_companies' if film else 'with_networks', '|', '')):
-        scelti = filtri.get(chiave)
-        if scelti:
-            parametri.append('%s=%s' % (parametro, unione.join(str(x[0]) for x in scelti)))
-            nomi.append(prefisso + (' o ' if unione == '|' else ' e ').join(x[1] for x in scelti))
-    if filtri.get('eta'):
-        parametri.append('certification_country=IT&certification=%s' % quote(filtri['eta']))
-        nomi.append('età ' + filtri['eta'])
-    if filtri.get('lingua'):
-        parametri.append('with_original_language=%s' % filtri['lingua'])
-        nomi.append(next((l[0] for l in SCOPRI_LINGUE if l[1] == filtri['lingua']), filtri['lingua']).lower())
-    campo_data = 'primary_release_date' if film else 'first_air_date'
-    da, a = filtri.get('anno_da'), filtri.get('anno_a')
-    if da:
-        parametri.append('%s.gte=%s-01-01' % (campo_data, da))
-    if a:
-        parametri.append('%s.lte=%s-12-31' % (campo_data, a))
-    if da or a:
-        nomi.append('%s-%s' % (da, a) if da and a else 'dal ' + da if da else 'fino al ' + a)
-    if filtri.get('voto'):
-        parametri.append('vote_average.gte=%s' % filtri['voto'])
-        nomi.append('voto %s o più' % filtri['voto'])
-    if filtri.get('in_onda'):
-        parametri.append('air_date.gte={oggi}&air_date.lte={fra7}')
-        nomi.append('con episodi in onda')
-    ordine = filtri.get('ordine') or 'popularity.desc'
-    minimo = filtri.get('numero_voti') or (SCOPRI_MINIMO_PER_VOTO if 'vote_average' in ordine else '')
+
+    def indice(chiave, posizione):
+        try:
+            return int(_scopri_valore(valori, chiave, posizione) or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    g = indice('genere', 0)
+    if 0 < g <= len(generi_tmdb):
+        parametri.append('with_genres=%s' % generi_tmdb[g - 1][0])
+        nomi.append(generi_tmdb[g - 1][1])
+    g = indice('senza_genere', 1)
+    if 0 < g <= len(generi_tmdb):
+        parametri.append('without_genres=%s' % generi_tmdb[g - 1][0])
+        nomi.append('senza ' + generi_tmdb[g - 1][1])
+    l = indice('lingua', 2)
+    if 0 < l < len(SCOPRI_LINGUE):
+        parametri.append('with_original_language=%s' % SCOPRI_LINGUE[l][1])
+        nomi.append(SCOPRI_LINGUE[l][0].lower())
+    campo_data = 'primary_release_date' if tipo == 'movie' else 'first_air_date'
+    anni = []
+    for chiave, posizione, suffisso, giorno in (('anno_da', 3, 'gte', '01-01'), ('anno_a', 4, 'lte', '12-31')):
+        anno = str(_scopri_valore(valori, chiave, posizione) or '').strip()
+        if anno.isdigit() and len(anno) == 4:
+            parametri.append('%s.%s=%s-%s' % (campo_data, suffisso, anno, giorno))
+            anni.append(anno)
+        else:
+            anni.append('')
+    if anni[0] or anni[1]:
+        nomi.append('-'.join(anni) if anni[0] and anni[1] else ('dal ' + anni[0] if anni[0] else 'fino al ' + anni[1]))
+    v = indice('voto', 5)
+    if 0 < v < len(SCOPRI_VOTI):
+        parametri.append('vote_average.gte=%s' % SCOPRI_VOTI[v][1])
+        nomi.append('voto ' + SCOPRI_VOTI[v][0])
+    n = indice('numero_voti', 6)
+    minimo = SCOPRI_NUMERO_VOTI[n][1] if 0 < n < len(SCOPRI_NUMERO_VOTI) else ''
+    testo = str(_scopri_valore(valori, 'studio', 7) or '').strip()
+    if testo:
+        ids, nome_studio = _scopri_studi(testo, tipo)
+        if not ids:
+            # studio non trovato o scelta annullata: nessuna ricerca, invece di un elenco senza il filtro chiesto
+            return None
+        parametri.append('%s=%s' % ('with_companies' if tipo == 'movie' else 'with_networks', '|'.join(str(i) for i in ids)))
+        nomi.append(nome_studio)
+    o = indice('ordine', 8)
+    o = o if 0 <= o < len(ordini) else 0
+    ordine = ordini[o][1 if tipo == 'movie' else 2]
+    if 'vote_average' in ordine and not minimo:
+        minimo = SCOPRI_MINIMO_PER_VOTO
     if minimo:
         parametri.append('vote_count.gte=%s' % minimo)
-    if ordine.endswith('date.desc') and not a:
+    if ordine.endswith('date.desc') and not anni[1]:
         # i piu recenti senza anno finale: niente titoli non ancora usciti
         parametri.append('%s.lte={oggi}' % campo_data)
     parametri.append('sort_by=%s' % ordine)
-    nomi.append('per ' + next((o[0] for o in SCOPRI_ORDINI if ordine in o[1:]), SCOPRI_ORDINI[0][0]).lower())
-    return ('%s: %s' % ('Film' if film else 'Serie TV', ', '.join(nomi)),
-            'discover/%s?%s' % (tipo, '&'.join(parametri)))
-
-
-def _film_diretti(item, percorso):
-    # with_crew di TMDB comprende anche i film solo scritti o prodotti: si tengono quelli diretti da tutti i registi
-    # chiesti. I film di una persona sono pochi: un elenco unico, senza pagine
-    diretti = None
-    for persona in percorso.split('with_crew=')[1].split('&')[0].split(','):
-        try:
-            opere = tmdb.Tmdb.get_json(_tmdb('person/%s/movie_credits' % persona)) or {}
-        except Exception:
-            opere = {}
-        ids = set(o.get('id') for o in opere.get('crew') or [] if o.get('job') == 'Director')
-        diretti = ids if diretti is None else diretti & ids
-    itemlist, pagina, totale = [], 1, 1
-    while pagina <= min(totale, 10):
-        dati, latini = _elenco(percorso, pagina, 'movie')
-        totale = dati.get('total_pages') or 1
-        itemlist += [el for el in (_elemento(r, 'movie', item, latini) for r in dati.get('results') or []
-                                   if r.get('id') in diretti) if el]
-        pagina += 1
-    _senza_durata_a_destra()
-    return itemlist
+    nomi.append('per ' + ordini[o][0].lower())
+    percorso = 'discover/%s?%s' % (tipo, '&'.join(parametri))
+    nome = '%s: %s' % ('Film' if tipo == 'movie' else 'Serie TV', ', '.join(nomi))
+    logger.info('tmdb: da scoprire %s -> %s' % (nome, percorso))
+    return nome, percorso
 
 
 # Cronologia delle ricerche: salvata con le impostazioni del canale (stesso meccanismo degli altri canali), una lista per tipo
@@ -1095,100 +910,6 @@ def calendario_libreria(item):
                                  thumbnail=support.thumb('update'), folder=True))
         return itemlist
     return [v for v in (_voce_puntata(item, d, r, p) for d, r, p in _prossime_puntate() if d == item.giorno) if v]
-
-
-# Liste di Trakt, solo con l'accesso fatto: i dati arrivano da core/trakt_tools.py, titoli e immagini da TMDB
-
-def _voce_trakt(item, voce):
-    # un film, o un episodio con il nome della serie davanti: al click si riproducono per id come nel resto del canale
-    tipo = 'tv' if voce['episode'] else 'movie'
-    percorso = '%s/%s' % (tipo, voce['tmdb'])
-    r = tmdb.Tmdb.get_json(_tmdb(percorso)) or {}
-    if not r.get('overview'):
-        r['overview'] = (tmdb.Tmdb.get_json(_tmdb(percorso, lingua='en-US')) or {}).get('overview') or ''
-    latini = {}
-    if not _latino(r.get('title') or r.get('name')):
-        latini[r.get('id')] = _titolo_da_traduzioni(tipo, voce['tmdb'])
-    el = _elemento(r, tipo, item, latini)
-    if not el:
-        return None
-    el.lista_trakt = True
-    if voce.get('pausa'):
-        el.trakt_pausa = voce['pausa']
-    if tipo == 'movie':
-        return el
-    s, e, nome = voce['season'], voce['episode'], el.contentSerieName
-    dati = tmdb.Tmdb.get_json(_tmdb('%s/season/%d/episode/%d' % (percorso, s, e))) or {}
-    ep = el.clone(title=support.typo('%s %dx%02d' % (nome, s, e) + (': ' + dati['name'] if dati.get('name') else ''), 'bold'),
-                  action=_azione_click(item.channel), folder=False, contentType='episode', contentSeason=s,
-                  contentEpisodeNumber=e, season=s, episode=e, plot=dati.get('overview') or el.plot, data_uscita='',
-                  context=[{'title': 'Vai alla serie', 'action': 'vai_alla_serie', 'channel': item.channel}])
-    ep.infoLabels.update(title=dati.get('name') or 'Episodio %d' % e, plot=ep.plot)
-    for chiave, valore in (('premiered', dati.get('air_date')), ('duration', int(dati.get('runtime') or 0) * 60),
-                           ('rating', round(dati.get('vote_average') or 0, 1))):
-        if valore:
-            ep.infoLabels[chiave] = valore
-    return ep
-
-
-def _voci_trakt(item, voci):
-    from concurrent import futures
-
-    def crea(voce):
-        try:
-            return _voce_trakt(item, voce)
-        except Exception:
-            import traceback
-            logger.error('tmdb: titolo di trakt %s non letto\n%s' % (voce, traceback.format_exc()))
-
-    with futures.ThreadPoolExecutor(max_workers=10) as executor:
-        itemlist = [el for el in executor.map(crea, voci) if el]
-    _senza_durata_a_destra()
-    return itemlist
-
-
-def trakt_continua(item):
-    from core import trakt_tools
-    return _voci_trakt(item, trakt_tools.continue_watching()) if trakt_tools.is_active() else []
-
-
-def trakt_prossimi(item):
-    from core import trakt_tools
-    if not trakt_tools.is_active():
-        return []
-    pagina = int(item.page or 1)
-    voci, altre = trakt_tools.next_episodes(pagina)
-    itemlist = _voci_trakt(item, [v for v in (_non_visto(v) for v in voci) if v])
-    if altre:
-        itemlist.append(_successivo(item, pagina + 1, 'tvshow'))
-    return itemlist
-
-
-def _non_visto(voce):
-    # subito dopo una visione Trakt puo proporre ancora l'episodio appena finito: si passa al successivo
-    from core import trakt_tools
-    otmdb = None
-    while trakt_tools.is_watched(voce['tmdb'], voce['season'], voce['episode']):
-        otmdb = otmdb or tmdb.Tmdb(id_Tmdb=voce['tmdb'], search_type='tv')
-        _, stagione, prossimo = _prossimo_episodio(otmdb, voce['season'], voce['episode'])
-        if not prossimo:
-            return None
-        voce = dict(voce, season=stagione, episode=prossimo['episode_number'])
-    return voce
-
-
-def vai_alla_serie(item):
-    # dal menu contestuale di un episodio, anche da un widget: si apre l'elenco delle stagioni
-    import xbmc
-    serie = Item(channel=item.channel, action='seasons', contentType='tvshow', contentSerieName=item.contentSerieName,
-                 fulltitle=item.fulltitle, show=item.show, tmdb=item.tmdb, thumbnail=item.thumbnail, fanart=item.fanart,
-                 infoLabels={'tmdb_id': item.tmdb, 'mediatype': 'tvshow', 'tvshowtitle': item.contentSerieName}, folder=True)
-    indirizzo = 'plugin://plugin.video.s4me/?' + serie.tourl()
-    if platformtools.get_window() == 'WINDOW_VIDEO_NAV':
-        xbmc.executebuiltin('Container.Update(%s)' % indirizzo)
-    else:
-        xbmc.executebuiltin('ActivateWindow(videos,%s,return)' % indirizzo)
-    return None
 
 
 def search(item, text):
