@@ -1237,19 +1237,42 @@ def update_sources(new='', old=''):
         logger.debug("The path %s has been added to sources.xml" % new)
 
 
+# Contrassegno per il servizio: l'opzione "videoteca di Kodi" l'ha cambiata la configurazione stessa, non l'utente.
+# Senza, il servizio vedeva il cambio e ripartiva con un'altra configurazione, e cosi via all'infinito
+AUTO_PROP = 's4me.videolibrary_kodi_auto'
+AUTO_VALID = 600
+
+
+def _set_videolibrary_kodi(value):
+    xbmcgui.Window(10000).setProperty(AUTO_PROP, '%s|%d' % (value, time.time()))
+    config.set_setting("videolibrary_kodi", value)
+
+
+def changed_by_setup(value):
+    # per il servizio: True se il cambio a value l'ha fatto la configurazione. Il contrassegno vale una volta sola
+    window = xbmcgui.Window(10000)
+    mark = window.getProperty(AUTO_PROP)
+    window.clearProperty(AUTO_PROP)
+    try:
+        saved, when = mark.split('|')
+        return saved == str(value) and 0 <= time.time() - int(when) <= AUTO_VALID
+    except ValueError:
+        return False
+
+
 def ask_set_content(silent=False):
     # from core.support import dbg;dbg()
     logger.debug("videolibrary_kodi %s" % config.get_setting("videolibrary_kodi"))
     def do_config(custom=True):
         if set_content("movie", True, custom) and set_content("tvshow", True, custom):
             platformtools.dialog_ok(config.get_localized_string(80026), config.get_localized_string(70104))
-            config.set_setting("videolibrary_kodi", True)
+            _set_videolibrary_kodi(True)
             from specials import videolibrary
             videolibrary.update_videolibrary()
             update()
         else:
             platformtools.dialog_ok(config.get_localized_string(80026), config.get_localized_string(80024))
-            config.set_setting("videolibrary_kodi", False)
+            _set_videolibrary_kodi(False)
 
     # configuration during installation
     if not silent:

@@ -383,9 +383,13 @@ class AddonMonitor(xbmc.Monitor):
                                                settings_post.get("folder_tvshows", ''))
 
             # if you want to autoconfigure and the video library directory had been created
-            if not self.settings_pre.get("videolibrary_kodi", None) and settings_post.get("videolibrary_kodi", None):
+            # (non se l'opzione l'ha cambiata la configurazione stessa: si ripeteva all'infinito)
+            kodi_pre, kodi_post = bool(self.settings_pre.get("videolibrary_kodi")), bool(settings_post.get("videolibrary_kodi"))
+            if kodi_pre != kodi_post and xbmc_videolibrary.changed_by_setup(kodi_post):
+                logger.info('videoteca di Kodi %s dalla configurazione: niente da rifare' % ('attivata' if kodi_post else 'disattivata'))
+            elif not kodi_pre and kodi_post:
                 xbmc_videolibrary.ask_set_content(silent=True)
-            elif self.settings_pre.get("videolibrary_kodi", None) and not settings_post.get("videolibrary_kodi", None):
+            elif kodi_pre and not kodi_post:
                 xbmc_videolibrary.clean()
 
             if self.settings_pre.get('addon_update_timer') != settings_post.get('addon_update_timer'):
