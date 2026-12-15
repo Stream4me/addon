@@ -18,12 +18,23 @@ if sys.version_info[0] >= 3: PY3 = True; unicode = str; unichr = chr; long = int
 
 
 def test_video_exists(page_url):
-    global data
+    global data, base_url
     logger.info("(page_url='%s')" % page_url)
+    base_url = page_url
     data = httptools.downloadpage(page_url).data
-    redirect_url = support.match(data, patron=r"}\s}\selse\s{\swindow.location.href\s=\s'(http[^']+)'").match
 
-    if redirect_url:
+    # Voe passa da un dominio all'altro: si seguono i reindirizzamenti uno dopo l'altro (al massimo 6)
+    seen = set([page_url])
+    for _ in range(6):
+        redirect_url = support.match(data, patron=r"}\s}\selse\s{\swindow.location.href\s=\s'(http[^']+)'").match
+        if not redirect_url and 'const currentUrl' in data:
+            m = re.search(r"window\.location\.href\s*=\s*'(http[^']+)'", data)
+            redirect_url = m.group(1) if m else None
+        if not redirect_url or redirect_url in seen:
+            break
+        seen.add(redirect_url)
+        logger.info("redirect: %s" % redirect_url)
+        base_url = redirect_url
         data = httptools.downloadpage(redirect_url).data
 
     if "File not found" in data or "File is no longer available" in data:
@@ -33,9 +44,12 @@ def test_video_exists(page_url):
 
 def get_video_url(page_url, premium=False, user="", password="", video_password=""):
     video_urls = []
-    video_srcs = support.match(data, patron=r'json">\["([^"]+)"]</script>\s*<script\s*src="([^"]+)', debug=False).match
+    # il percorso dello script e' relativo alla pagina FINALE dopo i reindirizzamenti, non a quella di partenza
+    base = globals().get('base_url') or page_url
+    m = re.search(r'json">\["([^"]+)"]</script>.*?<script\s*src="([^"]+)', data, re.DOTALL)
+    video_srcs = m.groups() if m else None
     if video_srcs:
-        d = support.match(urllib_parse.urljoin(page_url, video_srcs[1]), patron=r"(\[(?:'\W{2}'[,\]]){1,9})", debug=False).match
+        d = support.match(urllib_parse.urljoin(base, video_srcs[1]), patron=r"(\[(?:'\W{2}'[,\]]){1,9})", debug=False).match
         if d:
             s = voe_decode(video_srcs[0], d[1])
             video_srcs = [(s.get(x).split("?")[0].split(".")[-1], s.get(x)) for x in ['file', 'source', 'direct_access_url'] if x in s.keys()]
@@ -43,7 +57,19 @@ def get_video_url(page_url, premium=False, user="", password="", video_password=
                 video_srcs.sort(key=lambda x: int(re.sub(r"\D", "", x[0])))
             for x in video_srcs:
                 video_urls.append([" [Voe] " + ('hls' if x[0] == 'm3u8' else x[0]), x[1]])
-    
+        else:
+            logger.error("Voe: script %s senza tabella di decodifica" % urllib_parse.urljoin(base, video_srcs[1]))
+
+    if not video_urls:
+        # ripiego: indirizzi del video scritti in chiaro nella pagina
+        for patron, label in ((r"""mp4["']:\s*["']([^"']+)["']""", 'mp4'), (r"""hls["']?:\s*["']([^"']+)["']""", 'hls')):
+            for u in re.findall(patron, data, re.IGNORECASE):
+                if u.startswith('http'):
+                    video_urls.append([" [Voe] " + label, u])
+
+    if not video_urls:
+        logger.error("Voe: nessun video trovato. pagina=%s lunghezza=%d altcha=%s currentUrl=%s json=%s" % (
+            base, len(data), 'altcha' in data, 'const currentUrl' in data, 'json">[' in data))
     return video_urls
 
 
