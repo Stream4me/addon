@@ -21,7 +21,12 @@ def test_video_exists(page_url):
     global data, base_url
     logger.info("(page_url='%s')" % page_url)
     base_url = page_url
-    data = httptools.downloadpage(page_url).data
+    risposta = httptools.downloadpage(page_url)
+    data = risposta.data
+    # file rimosso: Voe risponde 404 con una pagina nella lingua del browser ("404 - Non trovato"), senza le frasi
+    # inglesi controllate sotto. Senza questo controllo il video sembrava esistere e si arrivava a "segnala il problema"
+    if risposta.code == 404 or re.search(r'<title>\s*404\b', data or ''):
+        return False, config.get_localized_string(70449) % "VOE"
 
     # Voe passa da un dominio all'altro: si seguono i reindirizzamenti uno dopo l'altro (al massimo 6)
     seen = set([page_url])
@@ -35,7 +40,10 @@ def test_video_exists(page_url):
         seen.add(redirect_url)
         logger.info("redirect: %s" % redirect_url)
         base_url = redirect_url
-        data = httptools.downloadpage(redirect_url).data
+        risposta = httptools.downloadpage(redirect_url)
+        data = risposta.data
+        if risposta.code == 404 or re.search(r'<title>\s*404\b', data or ''):
+            return False, config.get_localized_string(70449) % "VOE"
 
     if "File not found" in data or "File is no longer available" in data:
         return False, config.get_localized_string(70449) % "VOE"
