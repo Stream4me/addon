@@ -1,4 +1,8 @@
 # -*- coding: utf-8 -*-
+# -*- Server Voe -*-
+# -*- Created for Alfa-addon -*-
+# -*- By the Alfa Develop Group -*-
+# some pieces of code taken from https://github.com/Gujal00/ResolveURL/
 
 from core import httptools, support
 from core import scrapertools
@@ -19,6 +23,7 @@ def test_video_exists(page_url):
     base_url = page_url
     data = httptools.downloadpage(page_url).data
 
+    # Voe passa da un dominio all'altro: si seguono i reindirizzamenti uno dopo l'altro (al massimo 6)
     seen = set([page_url])
     for _ in range(6):
         redirect_url = support.match(data, patron=r"}\s}\selse\s{\swindow.location.href\s=\s'(http[^']+)'").match
@@ -39,6 +44,7 @@ def test_video_exists(page_url):
 
 def get_video_url(page_url, premium=False, user="", password="", video_password=""):
     video_urls = []
+    # il percorso dello script e' relativo alla pagina FINALE dopo i reindirizzamenti, non a quella di partenza
     base = globals().get('base_url') or page_url
     m = re.search(r'json">\["([^"]+)"]</script>.*?<script\s*src="([^"]+)', data, re.DOTALL)
     video_srcs = m.groups() if m else None
