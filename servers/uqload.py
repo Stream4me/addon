@@ -8,13 +8,11 @@ from core import httptools
 from platformcode import config
 from platformcode import logger
 
-# modi in cui la pagina scrive l'indirizzo del video
 PATRONI = [r'sources:\s*\[\s*\{?\s*(?:file|src)\s*:\s*["\']([^"\']+)',
            r'sources:.?\["([^"]+)"\]']
 
 
 def _pagine(page_url):
-    # Uqload ha due forme di pagina: /e/ID.html e /embed-ID.html. Si prova prima quella data, poi l'altra
     pagine = [page_url]
     m = re.match(r'(https?://[^/]+)/(?:e/|embed-)([0-9a-zA-Z]+)', page_url)
     if m:
@@ -36,7 +34,6 @@ def test_video_exists(page_url):
 
 
 def _sorgenti(data):
-    # il lettore e' scritto in JS compresso (p.a.c.k.e.r): lo si scompatta e si cerca l'indirizzo dentro
     testi = [data]
     try:
         from lib import jsunpack

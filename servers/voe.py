@@ -23,12 +23,9 @@ def test_video_exists(page_url):
     base_url = page_url
     risposta = httptools.downloadpage(page_url)
     data = risposta.data
-    # file rimosso: Voe risponde 404 con una pagina nella lingua del browser ("404 - Non trovato"), senza le frasi
-    # inglesi controllate sotto. Senza questo controllo il video sembrava esistere e si arrivava a "segnala il problema"
     if risposta.code == 404 or re.search(r'<title>\s*404\b', data or ''):
         return False, config.get_localized_string(70449) % "VOE"
 
-    # Voe passa da un dominio all'altro: si seguono i reindirizzamenti uno dopo l'altro (al massimo 6)
     seen = set([page_url])
     for _ in range(6):
         redirect_url = support.match(data, patron=r"}\s}\selse\s{\swindow.location.href\s=\s'(http[^']+)'").match
@@ -52,7 +49,6 @@ def test_video_exists(page_url):
 
 def get_video_url(page_url, premium=False, user="", password="", video_password=""):
     video_urls = []
-    # il percorso dello script e' relativo alla pagina FINALE dopo i reindirizzamenti, non a quella di partenza
     base = globals().get('base_url') or page_url
     m = re.search(r'json">\["([^"]+)"]</script>.*?<script\s*src="([^"]+)', data, re.DOTALL)
     video_srcs = m.groups() if m else None
@@ -69,7 +65,6 @@ def get_video_url(page_url, premium=False, user="", password="", video_password=
             logger.error("Voe: script %s senza tabella di decodifica" % urllib_parse.urljoin(base, video_srcs[1]))
 
     if not video_urls:
-        # ripiego: indirizzi del video scritti in chiaro nella pagina
         for patron, label in ((r"""mp4["']:\s*["']([^"']+)["']""", 'mp4'), (r"""hls["']?:\s*["']([^"']+)["']""", 'hls')):
             for u in re.findall(patron, data, re.IGNORECASE):
                 if u.startswith('http'):
