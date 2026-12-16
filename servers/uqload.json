@@ -6,6 +6,10 @@
       {
         "pattern": "https://uqload.com/embed-([a-z0-9]+).html",
         "url": "https://uqload.com/embed-\\1.html"
+      },
+      {
+        "pattern": "https?://(?:www\\.)?(uqload\\.[a-z]{2,6})/(?:e/|embed-)([a-z0-9]+)(?:\\.html)?",
+        "url": "https://\\1/e/\\2.html"
       }
     ]
   },
