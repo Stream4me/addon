@@ -20,11 +20,19 @@ if sys.version_info[0] >= 3: PY3 = True; unicode = str; unichr = chr; long = int
 def test_video_exists(page_url):
     global data
     logger.info("(page_url='%s')" % page_url)
-    data = httptools.downloadpage(page_url).data
+    risposta = httptools.downloadpage(page_url)
+    data = risposta.data
+    # file rimosso: Voe risponde 404 con una pagina nella lingua del browser ("404 - Non trovato"), senza le frasi
+    # inglesi controllate sotto. Senza questo controllo il video sembrava esistere e si arrivava a "segnala il problema"
+    if risposta.code == 404 or re.search(r'<title>\s*404\b', data or ''):
+        return False, config.get_localized_string(70449) % "VOE"
     redirect_url = support.match(data, patron=r"}\s}\selse\s{\swindow.location.href\s=\s'(http[^']+)'").match
 
     if redirect_url:
-        data = httptools.downloadpage(redirect_url).data
+        risposta = httptools.downloadpage(redirect_url)
+        data = risposta.data
+        if risposta.code == 404 or re.search(r'<title>\s*404\b', data or ''):
+            return False, config.get_localized_string(70449) % "VOE"
 
     if "File not found" in data or "File is no longer available" in data:
         return False, config.get_localized_string(70449) % "VOE"
