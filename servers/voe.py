@@ -22,8 +22,6 @@ def test_video_exists(page_url):
     logger.info("(page_url='%s')" % page_url)
     risposta = httptools.downloadpage(page_url)
     data = risposta.data
-    # file rimosso: Voe risponde 404 con una pagina nella lingua del browser ("404 - Non trovato"), senza le frasi
-    # inglesi controllate sotto. Senza questo controllo il video sembrava esistere e si arrivava a "segnala il problema"
     if risposta.code == 404 or re.search(r'<title>\s*404\b', data or ''):
         return False, config.get_localized_string(70449) % "VOE"
     redirect_url = support.match(data, patron=r"}\s}\selse\s{\swindow.location.href\s=\s'(http[^']+)'").match
