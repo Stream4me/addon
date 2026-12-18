@@ -232,6 +232,7 @@ def replay(item):
                          plot = info['description'],
                          url = getUrl(it['weblink']),
                          video_url = getUrl(it['path_id']),
+                         resume_id = 'raiplay:' + getUrl(it['path_id']),
                          action = 'findvideos',
                          forcethumb = True)
 
@@ -353,6 +354,8 @@ def addinfo(items, item):
         if 'Genere' not in key.get('sub_type', '') and ('layout' not in key or key['layout'] == 'single'):
             it.action = 'findvideos'
             it.contentTitle = it.fulltitle
+            if '/dirette/' not in it.video_url:                  # punto di visione e spunta senza TMDB, non per le dirette
+                it.resume_id = 'raiplay:' + it.video_url
         else:
             it.action = 'episodios'
             it.contentSerieName = it.fulltitle
