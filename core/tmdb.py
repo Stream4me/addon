@@ -255,6 +255,9 @@ def set_infoLabels_item(item, seekTmdb=True, search_language=def_lang):
         infoLabels = otmdb_aux.get_infoLabels(item.infoLabels)
         if not infoLabels.get('plot'):
             infoLabels['plot'] = otmdb_aux.get_plot('en')
+            # i canali anime al suo posto mettono la trama del sito, in italiano
+            if infoLabels['plot']:
+                infoLabels['plot_inglese'] = True
         item.infoLabels = infoLabels
         if item.infoLabels.get('thumbnail'):
             item.thumbnail = item.infoLabels['thumbnail']
@@ -495,7 +498,7 @@ def find_and_set_infoLabels(item):
 
 def get_nfo(item, search_groups=False):
     """Informazioni necessarie per lo scraping in videoteca Kodi (per tmdb solo via url)."""
-    if search_groups:
+    if search_groups and not item.numerazione_originale:
         from platformcode.autorenumber import RENUMBER, GROUP
         path = filetools.join(config.get_data_path(), "settings_channels", item.channel + "_data.json")
         if filetools.exists(path):
@@ -1389,7 +1392,8 @@ class Tmdb(object):
                     continue
 
             if k == 'media_type':
-                ret_infoLabels['mediatype'] = v if v in ['tv', 'tvshow'] else 'movie'
+                # TMDb chiama le serie 'tv': Item accetta solo 'tvshow' (con 'tv' la serie diventerebbe un film)
+                ret_infoLabels['mediatype'] = 'tvshow' if v in ['tv', 'tvshow'] else 'movie'
 
             elif k == 'overview':
                 ret_infoLabels['plot'] = v

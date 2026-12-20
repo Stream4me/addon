@@ -333,10 +333,8 @@ def episodi_vgl(media_id):
 
 def findvideos(item):
     logger.debug()
-    # UpNext: avvio senza finestre se la richiesta arriva da UpNext, e segnale per l'episodio successivo
-    from platformcode import upnext
-    upnext.da_upnext(item)
-    upnext.avvia(item)
+    from platformcode import next_episode
+    next_episode.registra(item)  # per la finestra dell'episodio successivo
     vdx = item.vdx
     vix = item.vix
     if not (vdx or vix) and item.url:

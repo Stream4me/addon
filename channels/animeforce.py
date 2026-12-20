@@ -91,6 +91,11 @@ def peliculas(item):
             item.contentLanguage = 'Sub-ITA'
         return item
 
+    def fullItemlistHook(itemlist):
+        from channels import tmdb_anime
+        tmdb_anime.schede_film(itemlist)
+        return itemlist
+
     return locals()
 
 

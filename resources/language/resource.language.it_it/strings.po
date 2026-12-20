@@ -6598,8 +6598,8 @@ msgid "Choose how S4Me saves the playback position"
 msgstr "Scegli come S4Me deve salvare il punto di visione"
 
 msgctxt "#80058"
-msgid "Without local database (Default)"
-msgstr "Senza database locale (Predefinito)"
+msgid "Without local database"
+msgstr "Senza database locale"
 
 msgctxt "#80059"
 msgid "With local database"
@@ -6648,3 +6648,331 @@ msgstr "Il codice scade tra %s"
 msgctxt "#80070"
 msgid "Signed in as %s"
 msgstr "Accesso riuscito: %s"
+
+msgctxt "#707384"
+msgid "Up Next classic"
+msgstr "Up Next classico"
+
+msgctxt "#707385"
+msgid "Watch now"
+msgstr "Guarda ora"
+
+msgctxt "#707386"
+msgid "Next episode in [COLOR FF33B5D2]$INFO[Window.Property(remaining)][/COLOR] seconds"
+msgstr "Prossimo episodio tra [COLOR FF33B5D2]$INFO[Window.Property(remaining)][/COLOR] secondi"
+
+msgctxt "#707387"
+msgid "Where"
+msgstr "Dove"
+
+msgctxt "#707388"
+msgid "Library only"
+msgstr "Solo videoteca"
+
+msgctxt "#707389"
+msgid "Library and channels"
+msgstr "Videoteca e canali"
+
+msgctxt "#707390"
+msgid "Episodes in a row before \"Still watching?\" (0 = never)"
+msgstr "Episodi di fila prima di \"Ancora qui?\" (0 = mai)"
+
+msgctxt "#707391"
+msgid "Still watching?"
+msgstr "Ancora qui?"
+
+msgctxt "#707392"
+msgid "Continue watching"
+msgstr "Continua a guardare"
+
+msgctxt "#707394"
+msgid "Sample episode"
+msgstr "Episodio di esempio"
+
+msgctxt "#707395"
+msgid "Ends at: $INFO[Window.Property(endtime)]"
+msgstr "Termina alle: $INFO[Window.Property(endtime)]"
+
+msgctxt "#707450"
+msgid "Close"
+msgstr "Chiudi"
+
+msgctxt "#707451"
+msgid "Continue watching in [COLOR FF12A0C7]$INFO[Window.Property(remaining)][/COLOR] seconds"
+msgstr "Continua a guardare fra [COLOR FF12A0C7]$INFO[Window.Property(remaining)][/COLOR] secondi"
+
+msgctxt "#707452"
+msgid "Up next in [COLOR FF12A0C7]$INFO[Window.Property(remaining)][/COLOR] seconds"
+msgstr "Prossimo fra [COLOR FF12A0C7]$INFO[Window.Property(remaining)][/COLOR] secondi"
+
+msgctxt "#707453"
+msgid "Next episode in [COLOR FF12A0C7]$INFO[Window.Property(remaining)][/COLOR] seconds"
+msgstr "Prossimo episodio fra [COLOR FF12A0C7]$INFO[Window.Property(remaining)][/COLOR] secondi"
+
+msgctxt "#707454"
+msgid "Next episode in $INFO[Window.Property(credits_remaining)] s"
+msgstr "Prossimo episodio tra $INFO[Window.Property(credits_remaining)] s"
+
+msgctxt "#707455"
+msgid "Back: keep watching"
+msgstr "Indietro: continua a guardare"
+
+msgctxt "#707456"
+msgid "Up next in [COLOR FF12A0C7]$INFO[Window.Property(remaining_time)][/COLOR]"
+msgstr "Prossimo tra [COLOR FF12A0C7]$INFO[Window.Property(remaining_time)][/COLOR]"
+
+msgctxt "#707457"
+msgid "Next episode in [COLOR FF12A0C7]$INFO[Window.Property(remaining_time)][/COLOR]"
+msgstr "Prossimo episodio tra [COLOR FF12A0C7]$INFO[Window.Property(remaining_time)][/COLOR]"
+
+msgctxt "#707458"
+msgid "Continue watching in [COLOR FF12A0C7]$INFO[Window.Property(remaining_time)][/COLOR]"
+msgstr "La visione continuerà tra [COLOR FF12A0C7]$INFO[Window.Property(remaining_time)][/COLOR]"
+
+msgctxt "#707459"
+msgid "Now finishing"
+msgstr "In conclusione"
+
+msgctxt "#707460"
+msgid "Up Next simple"
+msgstr "Up Next semplice"
+
+msgctxt "#707461"
+msgid "Up Next fancy"
+msgstr "Up Next decorato"
+
+msgctxt "#707462"
+msgid "Skip intro"
+msgstr "Salta intro"
+
+msgctxt "#707463"
+msgid "Skip recap"
+msgstr "Salta riassunto"
+
+msgctxt "#707464"
+msgid "Skip intro and recap (TheIntroDB)"
+msgstr "Salta intro e riassunto (TheIntroDB)"
+
+msgctxt "#707465"
+msgid "Off"
+msgstr "Disattivato"
+
+msgctxt "#707466"
+msgid "Show the button"
+msgstr "Mostra il pulsante"
+
+msgctxt "#707467"
+msgid "Skip by itself"
+msgstr "Salta da solo"
+
+msgctxt "#707475"
+msgid "\"Still watching?\" window"
+msgstr "Finestra di \"Ancora qui?\""
+
+msgctxt "#707480"
+msgid "Use this window?"
+msgstr "Usare questa finestra?"
+
+msgctxt "#707481"
+msgid "Use this"
+msgstr "Usa questa"
+
+msgctxt "#707482"
+msgid "Choose another"
+msgstr "Scegli un'altra"
+
+msgctxt "#707483"
+msgid "Ask for a rating at the end of playback"
+msgstr "Chiedi il voto a fine visione"
+
+msgctxt "#707484"
+msgid "Never"
+msgstr "Mai"
+
+msgctxt "#707485"
+msgid "Movies only"
+msgstr "Solo film"
+
+msgctxt "#707486"
+msgid "Episodes only"
+msgstr "Solo episodi"
+
+msgctxt "#707487"
+msgid "Movies and episodes"
+msgstr "Film ed episodi"
+
+msgctxt "#707488"
+msgid "Add videolibrary titles to the Trakt collection"
+msgstr "Aggiungi alla collezione di Trakt i titoli della videoteca"
+
+msgctxt "#707489"
+msgid "Remove from the collection titles no longer in the videolibrary"
+msgstr "Togli dalla collezione i titoli non piu in videoteca"
+
+msgctxt "#707490"
+msgid "Sync with Trakt now"
+msgstr "Sincronizza ora con Trakt"
+
+msgctxt "#707496"
+msgid "Scrobble by title and year when the TMDB id is missing"
+msgstr "Scrobble per titolo e anno se manca l'id TMDB"
+
+msgctxt "#707502"
+msgid "Trakt Kodi library"
+msgstr "Trakt libreria di Kodi"
+
+msgctxt "#707503"
+msgid "Sync after every library update"
+msgstr "Sincronizza dopo ogni aggiornamento della libreria"
+
+msgctxt "#707504"
+msgid "Movies: add library movies to the Trakt collection"
+msgstr "Film: aggiungi alla collezione di Trakt i film della libreria"
+
+msgctxt "#707505"
+msgid "Movies: remove from the Trakt collection those no longer in the library"
+msgstr "Film: togli dalla collezione di Trakt quelli non piu in libreria"
+
+msgctxt "#707506"
+msgid "Movies: send movies watched in Kodi to Trakt"
+msgstr "Film: invia a Trakt i film visti in Kodi"
+
+msgctxt "#707507"
+msgid "Movies: mark as watched in Kodi the movies watched on Trakt"
+msgstr "Film: segna visti in Kodi i film visti su Trakt"
+
+msgctxt "#707508"
+msgid "Movies: bring Trakt resume points to Kodi"
+msgstr "Film: porta in Kodi i punti di ripresa di Trakt"
+
+msgctxt "#707509"
+msgid "Episodes: add library episodes to the Trakt collection"
+msgstr "Episodi: aggiungi alla collezione di Trakt quelli della libreria"
+
+msgctxt "#707510"
+msgid "Episodes: remove from the Trakt collection those no longer in the library"
+msgstr "Episodi: togli dalla collezione di Trakt quelli non piu in libreria"
+
+msgctxt "#707511"
+msgid "Episodes: send episodes watched in Kodi to Trakt"
+msgstr "Episodi: invia a Trakt gli episodi visti in Kodi"
+
+msgctxt "#707512"
+msgid "Episodes: mark as watched in Kodi the episodes watched on Trakt"
+msgstr "Episodi: segna visti in Kodi gli episodi visti su Trakt"
+
+msgctxt "#707513"
+msgid "Episodes: bring Trakt resume points to Kodi"
+msgstr "Episodi: porta in Kodi i punti di ripresa di Trakt"
+
+msgctxt "#707514"
+msgid "Sync ratings between Kodi and Trakt"
+msgstr "Sincronizza i voti tra Kodi e Trakt"
+
+msgctxt "#707515"
+msgid "Show sync notifications"
+msgstr "Mostra le notifiche di sincronizzazione"
+
+msgctxt "#707516"
+msgid "Show notifications also during playback"
+msgstr "Mostra le notifiche anche durante la riproduzione"
+
+msgctxt "#707517"
+msgid "Minimum view time to ask for a rating (percent)"
+msgstr "Tempo minimo di visione per chiedere il voto (percentuale)"
+
+msgctxt "#707518"
+msgid "Allow rating a title again"
+msgstr "Permetti di votare di nuovo un titolo gia votato"
+
+msgctxt "#707519"
+msgid "Default rating"
+msgstr "Voto predefinito"
+
+msgctxt "#707520"
+msgid "Scrobble movies"
+msgstr "Scrobble dei film"
+
+msgctxt "#707521"
+msgid "Scrobble episodes"
+msgstr "Scrobble degli episodi"
+
+msgctxt "#707522"
+msgid "Notify on every scrobble"
+msgstr "Notifica a ogni scrobble"
+
+msgctxt "#707523"
+msgid "Scrobble start delay (minutes)"
+msgstr "Ritardo di inizio dello scrobble (minuti)"
+
+msgctxt "#707527"
+msgid "Trakt service start delay (seconds)"
+msgstr "Ritardo di avvio del servizio Trakt (secondi)"
+
+msgctxt "#707528"
+msgid "Sync the Kodi library with Trakt"
+msgstr "Sincronizza la libreria di Kodi con Trakt"
+
+msgctxt "#707529"
+msgid "Enable TheIntroDB"
+msgstr "Abilita TheIntroDB"
+
+msgctxt "#707530"
+msgid "Enable intro skip"
+msgstr "Abilita salto sigla iniziale"
+
+msgctxt "#707531"
+msgid "Automatically skip intros"
+msgstr "Salta automaticamente le sigle iniziali"
+
+msgctxt "#707532"
+msgid "Enable recap skip"
+msgstr "Abilita salto riepilogo"
+
+msgctxt "#707533"
+msgid "Automatically skip recaps"
+msgstr "Salta automaticamente i riepiloghi"
+
+msgctxt "#707534"
+msgid "Enable credits skip"
+msgstr "Abilita salto titoli di coda"
+
+msgctxt "#707535"
+msgid "Automatically skip credits"
+msgstr "Salta automaticamente i titoli di coda"
+
+msgctxt "#707536"
+msgid "Enable preview skip"
+msgstr "Abilita salto anteprima"
+
+msgctxt "#707537"
+msgid "Automatically skip previews"
+msgstr "Salta automaticamente le anteprime"
+
+msgctxt "#707538"
+msgid "Skip credits"
+msgstr "Salta titoli di coda"
+
+msgctxt "#707539"
+msgid "Skip preview"
+msgstr "Salta anteprima"
+
+msgctxt "#707540"
+msgid "Delete list"
+msgstr "Elimina lista"
+
+msgctxt "#707541"
+msgid "Delete from the video library the %d titles of \"%s\"?\nTheir files in the S4Me video library are deleted."
+msgstr "Eliminare dalla videoteca i %d titoli di \"%s\"?\nI loro file nella videoteca di S4Me vengono cancellati."
+
+msgctxt "#707542"
+msgid "%d titles from other sources stay."
+msgstr "%d titoli di altre fonti restano."
+
+msgctxt "#707543"
+msgid "\"%s\" has no titles from the S4Me video library."
+msgstr "In \"%s\" non ci sono titoli della videoteca di S4Me."
+
+msgctxt "#707544"
+msgid "%d titles of \"%s\" deleted"
+msgstr "%d titoli di \"%s\" eliminati"

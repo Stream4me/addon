@@ -69,6 +69,18 @@ def read_nfo(path_nfo, item=None):
     return head_nfo, it
 
 
+def scrivi_nfo_kodi(path, base_name, head_nfo):
+    # Kodi (senza "usa i nomi delle cartelle") cerca accanto al video un .nfo con lo stesso nome del .strm. Il .nfo di
+    # S4Me ha nel nome anche l'id, quindi Kodi non lo vedeva e cercava il film solo per titolo: con due film dallo
+    # stesso titolo (Il re leone 1994 e 2019) prendeva quello sbagliato. Qui solo il collegamento a TMDB
+    if not head_nfo or not head_nfo.strip():
+        return False
+    nfo_kodi = filetools.join(path, "%s.nfo" % base_name)
+    if filetools.exists(nfo_kodi) and filetools.read(nfo_kodi) == head_nfo:
+        return False
+    return filetools.write(nfo_kodi, head_nfo)
+
+
 def save_movie(item, silent=False):
     """
     saves the item element in the movie library, with the values ​​it contains.
@@ -83,6 +95,8 @@ def save_movie(item, silent=False):
     """
     logger.debug()
     # logger.debug(item.tostring('\n'))
+    from core import trakt_extra
+    trakt_extra.strip_rating_plot(item.infoLabels)
     insertados = 0
     sobreescritos = 0
     fallidos = 0
@@ -214,6 +228,7 @@ def save_movie(item, silent=False):
             item_nfo.library_urls[item.channel] = item.url
 
             if filetools.write(nfo_path, head_nfo + item_nfo.tojson()):
+                scrivi_nfo_kodi(path, base_name, head_nfo)
                 #logger.debug("FOLDER_MOVIES : %s" % FOLDER_MOVIES)
                 # We update the Kodi video library with the movie
                 if config.is_xbmc() and config.get_setting("videolibrary_kodi") and not silent:
@@ -434,6 +449,8 @@ def save_tvshow(item, episodelist, silent=False, override_active = False):
     """
     logger.debug()
     # logger.debug(item.tostring('\n'))
+    from core import trakt_extra
+    trakt_extra.strip_rating_plot(item.infoLabels)
     path = ""
 
     # If at this point we do not have a title or code, we leave
@@ -998,8 +1015,20 @@ def add_movie(item):
         insertados, sobreescritos, fallidos, path = save_movie(new_item)
 
         if fallidos == 0:
+            senza_script = config.is_xbmc() and config.get_setting('trakt_sync')
+            if senza_script:
+                from platformcode import xbmc_videolibrary
+                senza_script = not xbmc_videolibrary.script_trakt_attivo()
+            if senza_script:
+                # senza script.trakt: se il film e gia visto su Trakt si segna subito, come per le serie
+                try:
+                    xbmc_videolibrary.visto_film_da_s4me(path)
+                except Exception:
+                    logger.error(traceback.format_exc())
             platformtools.dialog_ok(config.get_localized_string(30131),
                                     config.get_localized_string(30135) % new_item.contentTitle)  # 'has been added to the video library'
+            if senza_script:
+                xbmc_videolibrary.visti_dopo_scansione()
         else:
             filetools.rmdirtree(path)
             platformtools.dialog_ok(config.get_localized_string(30131),
@@ -1123,6 +1152,16 @@ def add_tvshow(item, channel=None, itemlist=[]):
                 xbmc_videolibrary.sync_trakt_kodi()
                 # Synchronization for the addon video library is launched
                 xbmc_videolibrary.sync_trakt_addon(path)
+            elif config.get_setting('trakt_sync'):
+                # senza script.trakt fa tutto S4Me: le puntate gia viste su Trakt si segnano subito, dai dati Trakt
+                # gia scaricati (niente rete), anche con l'opzione qui sopra spenta
+                from platformcode import xbmc_videolibrary
+                if not xbmc_videolibrary.script_trakt_attivo():
+                    try:
+                        xbmc_videolibrary.visti_videoteca_da_s4me(path)
+                    except Exception:
+                        logger.error(traceback.format_exc())
+                    xbmc_videolibrary.visti_dopo_scansione()
 
 
 def emergency_urls(item, channel=None, path=None, headers={}):

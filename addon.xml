@@ -13,7 +13,7 @@
     <menu id="kodi.core.main">
       <item library="contextmenu.py">
         <label>90001</label>
-        <visible>!String.StartsWith(ListItem.FileNameAndPath, plugin://plugin.video.s4me/) + [ String.IsEqual(ListItem.dbtype, tvshow) | String.IsEqual(ListItem.dbtype, movie) | String.IsEqual(ListItem.dbtype, season) | String.IsEqual(ListItem.dbtype, episode) ]</visible>
+        <visible>!String.StartsWith(ListItem.FileNameAndPath, plugin://plugin.video.s4me/) + [ String.IsEqual(ListItem.dbtype, tvshow) | String.IsEqual(ListItem.dbtype, movie) | String.IsEqual(ListItem.dbtype, season) | String.IsEqual(ListItem.dbtype, episode) | String.IsEqual(ListItem.dbtype, set) | String.IsEqual(ListItem.dbtype, tag) ]</visible>
       </item>
     </menu>
   </extension>

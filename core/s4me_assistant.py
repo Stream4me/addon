@@ -2625,10 +2625,17 @@ def show_apk_qr():
             def __init__(self):
                 xbmcgui.WindowDialog.__init__(self)
                 size = 300
-                x = (1280 - size) // 2
+                # la finestra e una griglia 1280x720 che Kodi allarga fino ai bordi dello schermo: sui telefoni, piu
+                # larghi del 16:9, il QR verrebbe schiacciato. La larghezza si corregge con le proporzioni vere
+                try:
+                    ratio = (1280.0 / 720) / (float(xbmcgui.getScreenWidth()) / xbmcgui.getScreenHeight())
+                except Exception:
+                    ratio = 1.0
+                width = int(round(size * ratio))
+                x = (1280 - width) // 2
                 y = 110
                 self.addControl(xbmcgui.ControlImage(0, 0, 1280, 720, black))
-                self.addControl(xbmcgui.ControlImage(x, y, size, size, qr_path, aspectRatio=2))
+                self.addControl(xbmcgui.ControlImage(x, y, width, size, qr_path, aspectRatio=0))
                 self.addControl(xbmcgui.ControlLabel(40, y + size + 15, 1200, 35,
                                                      "Scansiona il QR code con il telefono o scarica l'APK manualmente all'indirizzo:",
                                                      alignment=2))

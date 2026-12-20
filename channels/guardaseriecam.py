@@ -249,10 +249,8 @@ def episodi_api(testo):
 
 def findvideos(item):
     logger.debug()
-    # UpNext: avvio senza finestre se la richiesta arriva da UpNext, e segnale per l'episodio successivo
-    from platformcode import upnext
-    upnext.da_upnext(item)
-    upnext.avvia(item)
+    from platformcode import next_episode
+    next_episode.registra(item)  # per la finestra dell'episodio successivo
     vdx = item.vdx
     if not vdx and item.url:
         trovato = _RE_VDX.search(pagina_titolo(item.url))

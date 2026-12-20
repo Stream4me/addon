@@ -31,26 +31,33 @@ def mainlist(item):
     return locals()
 
 def menu(item):
-    item.action = 'peliculas'
+    # non cambiare item.action: e il padre della lista, con 'peliculas' Kodi la mostra come elenco di serie, senza icone
+    voce = item.clone(action='peliculas')
     ITA = copy.copy(item.args)
     ITA['title'] = '(ita)'
     InCorso = copy.copy(item.args)
     InCorso['status'] = 'In Corso'
     Terminato = copy.copy(item.args)
     Terminato['status'] = 'Terminato'
-    itemlist = [item.clone(title=support.typo('Tutti','bold')),
-                item.clone(title=support.typo('ITA','bold'), args=ITA),
-                item.clone(title=support.typo('Genere','bold'), action='genres'),
-                item.clone(title=support.typo('Anno','bold'), action='years'),
-                item.clone(title=support.typo('Stagione','bold'), action='seasons'),
-                item.clone(title=support.typo('Studio','bold'), action='studios'),
-                item.clone(title=support.typo('Stato','bold'), action='statuses'),
-                item.clone(title=support.typo('Tipo','bold'), action='types'),
-                item.clone(title=support.typo('Lingua','bold'), action='languages')]
+    itemlist = [voce.clone(title=support.typo('Tutti','bold')),
+                voce.clone(title=support.typo('ITA','bold'), args=ITA),
+                voce.clone(title=support.typo('Genere','bold'), action='genres'),
+                voce.clone(title=support.typo('Anno','bold'), action='years'),
+                voce.clone(title=support.typo('Stagione','bold'), action='seasons'),
+                voce.clone(title=support.typo('Studio','bold'), action='studios'),
+                voce.clone(title=support.typo('Stato','bold'), action='statuses'),
+                voce.clone(title=support.typo('Tipo','bold'), action='types'),
+                voce.clone(title=support.typo('Lingua','bold'), action='languages')]
     if item.contentType == 'tvshow':
-        itemlist += [item.clone(title=support.typo('In Corso','bold'), args=InCorso),
-                     item.clone(title=support.typo('Terminato','bold'), args=Terminato)]
-    itemlist +=[item.clone(title=support.typo('Cerca...','bold'), action='search', thumbnail=support.thumb('search'))]
+        itemlist += [voce.clone(title=support.typo('In Corso','bold'), args=InCorso),
+                     voce.clone(title=support.typo('Terminato','bold'), args=Terminato)]
+    itemlist +=[voce.clone(title=support.typo('Cerca...','bold'), action='search')]
+    # nello stesso ordine delle voci qui sopra
+    icone = ['all', 'italian', 'genres', 'year', 'spring', 'star', 'info', 'menu', 'vos']
+    if item.contentType == 'tvshow':
+        icone += ['on_the_air', 'stop']
+    for elemento, icona in zip(itemlist, icone + ['search']):
+        elemento.thumbnail = support.thumb(icona)
     return itemlist
 
 
@@ -155,7 +162,8 @@ def genres(item):
     for genre in load_genres():
         args = copy.copy(item.args) if item.args else {}
         args['genres'] = [genre['id']]
-        itemlist.append(item.clone(title=support.typo(genre['name'],'bold'), args=args, action='peliculas'))
+        itemlist.append(item.clone(title=support.typo(genre['name'],'bold'), args=args, action='peliculas',
+                                   thumbnail=support.thumb('genres')))
     return support.thumb(itemlist)
 
 def years(item):
@@ -166,7 +174,8 @@ def years(item):
         args = copy.copy(item.args) if item.args else {}
         args['year_from'] = year
         args['year_to'] = year
-        itemlist.append(item.clone(title=support.typo(year,'bold'), args=args, action='peliculas'))
+        itemlist.append(item.clone(title=support.typo(year,'bold'), args=args, action='peliculas',
+                                   thumbnail=support.thumb('year')))
     return itemlist
 
 
@@ -179,8 +188,9 @@ def seasons(item):
     for s in seasons:
         args = copy.copy(item.args) if item.args else {}
         args['season'] = s
-        itemlist.append(item.clone(title=support.typo(s.capitalize(),'bold'), args=args, action='peliculas'))
-    return itemlist
+        itemlist.append(item.clone(title=support.typo(s.capitalize(),'bold'), args=args, action='peliculas',
+                                   thumbnail=support.thumb('spring')))
+    return support.thumb(itemlist)
 
 
 def studios(item):
@@ -192,7 +202,8 @@ def studios(item):
     for s in studios:
         args = copy.copy(item.args) if item.args else {}
         args['studio'] = s['id']
-        itemlist.append(item.clone(title=support.typo(s['name'],'bold'), args=args, action='peliculas'))
+        itemlist.append(item.clone(title=support.typo(s['name'],'bold'), args=args, action='peliculas',
+                                   thumbnail=support.thumb('star')))
     return itemlist
 
 
@@ -205,7 +216,8 @@ def statuses(item):
     for s in statuses:
         args = copy.copy(item.args) if item.args else {}
         args['status'] = s
-        itemlist.append(item.clone(title=support.typo(s.capitalize(),'bold'), args=args, action='peliculas'))
+        itemlist.append(item.clone(title=support.typo(s.capitalize(),'bold'), args=args, action='peliculas',
+                                   thumbnail=support.thumb('on_the_air' if 'corso' in s.lower() else 'stop' if 'terminato' in s.lower() else 'info')))
     return itemlist
 
 
@@ -218,7 +230,8 @@ def types(item):
     for t in types:
         args = copy.copy(item.args) if item.args else {}
         args['type'] = t
-        itemlist.append(item.clone(title=support.typo(t.capitalize(),'bold'), args=args, action='peliculas'))
+        itemlist.append(item.clone(title=support.typo(t.capitalize(),'bold'), args=args, action='peliculas',
+                                   thumbnail=support.thumb({'movie': 'movie', 'tv': 'tvshow'}.get(t.lower(), 'anime'))))
     return itemlist
 
 
@@ -231,7 +244,8 @@ def languages(item):
     for l in languages:
         args = copy.copy(item.args) if item.args else {}
         args['language'] = l
-        itemlist.append(item.clone(title=support.typo(l.upper(),'bold'), args=args, action='peliculas'))
+        itemlist.append(item.clone(title=support.typo(l.upper(),'bold'), args=args, action='peliculas',
+                                   thumbnail=support.thumb('italian' if l.lower() in ('ita', 'it') else 'vos')))
     return itemlist
 
 
@@ -368,8 +382,7 @@ def news(item):
             )
 
     if fullJs.get('next_page_url'):
-        itemlist.append(item.clone(title=support.typo(support.config.get_localized_string(30992), 'color std bold'),
-                                   thumbnail=support.thumb(), url=fullJs['next_page_url'], action='news'))
+        support.nextPage(itemlist, item, function_or_level='news', next_page=fullJs['next_page_url'])
     return itemlist
 
 
@@ -430,6 +443,7 @@ def peliculas(item):
         return itemlist
 
     records = r.get('data', [])
+    schede = []  # (id AniList, id MyAnimeList) di ogni voce, per _da_tabella
     if isinstance(records, dict):
         records = records.get('data', [])
 
@@ -457,6 +471,7 @@ def peliculas(item):
             itm.type = it.get('type') or ''
             itm.thumbnail = get_thumb(it)
             itm.plot = clean_html_entities(it.get('plot') or '')
+            itm.trama_sito = itm.plot    # la scheda TMDB la sostituisce: serve se TMDB l'ha solo in inglese
             itm.url = anime_url(it)
 
             if itm.type.lower() == 'movie':
@@ -471,18 +486,48 @@ def peliculas(item):
                 itm.action = 'episodios'
 
             itemlist.append(itm)
+            schede.append((it.get('anilist_id'), it.get('mal_id')))
 
     if itemlist and item.search:
         tmdb.set_infoLabels_itemlist(itemlist, seekTmdb=True, forced=True)
+        _da_tabella(itemlist, schede)
         for itm in itemlist:
             logger.info('AnimeUnity TMDB: {} | {} | tmdb_id={}'.format(
                 itm.contentType, itm.fulltitle, itm.infoLabels.get('tmdb_id')))
 
+    # trama e locandina TMDB ai film ancora senza scheda, con gli id che da il sito
+    from channels import tmdb_anime
+    ids = {itm.url: scheda for itm, scheda in zip(itemlist, schede)}
+    tmdb_anime.schede_film(itemlist, lambda itm: ids[itm.url], lambda itm: '')    # la trama del sito c'e gia
+
     autorenumber.start(itemlist)
     if r.get('next_page_url'):
-        itemlist.append(item.clone(title=support.typo(support.config.get_localized_string(30992), 'color std bold'), thumbnail=support.thumb(), page=page + 1))
+        support.nextPage(itemlist, item, function_or_level='peliculas').page = page + 1
 
     return itemlist
+
+
+def _da_tabella(itemlist, schede):
+    # i titoli che TMDB non trova (stagioni con il numero come "Ultimate Muscle 3", special): il sito da gli id AniList
+    # e MyAnimeList, la tabella Anime-ids dice a quale scheda TMDB corrispondono. Nessuna richiesta in piu al sito
+    mancanti = [(itm, ids) for itm, ids in zip(itemlist, schede) if not itm.infoLabels.get('tmdb_id') and any(ids)]
+    if not mancanti:
+        return
+    from channels import tmdb_anime
+    for itm, (anilist, mal) in mancanti:
+        if tmdb_anime.speciale(anilist, mal):
+            tmdb_anime.scheda_speciale(itm, mal)
+            continue
+        trovato = tmdb_anime.da_id(anilist, mal)
+        if not trovato or trovato[0] != itm.contentType:  # stesso tipo, per non cambiare l'azione della voce
+            continue
+        prova = itm.clone()
+        prova.infoLabels['tmdb_id'] = trovato[1]
+        tmdb.set_infoLabels_item(prova, True)
+        if prova.infoLabels.get('tmdb_id'):
+            itm.infoLabels = prova.infoLabels
+            itm.thumbnail, itm.fanart = prova.thumbnail, prova.fanart
+            logger.info('AnimeUnity TMDB dalla tabella: {} | AniList {} | tmdb_id={}'.format(itm.fulltitle, anilist, trovato[1]))
 
 
 def pick_video(videos, ita):
@@ -514,6 +559,8 @@ def get_episodes(item):
         return [], base
 
     props = page.get('props') or {}
+    anime = props.get('anime') or {}
+    item.anilist_id, item.mal_id = anime.get('anilist_id'), anime.get('mal_id')
     loaded = props.get('loadedEpisodes') or {}
     episodes = list(loaded.get('episodes') or [])
     if not episodes:
@@ -546,8 +593,33 @@ def get_episodes(item):
     return out, base
 
 
-def episodios(item):
-    support.info()
+def _id_sito(item):
+    # id AniList e MyAnimeList: dalla pagina dell'anime (get_episodes), altrimenti dalla ricerca del sito
+    if item.anilist_id or item.mal_id:
+        return item.anilist_id, item.mal_id
+    m = re.search(r'/anime/(\d+)-', item.url or '')
+    nome = item.contentSerieName or item.contentTitle or item.fulltitle
+    if not m or not nome:
+        return None, None
+    r = api_json('{}/api/archive?query={}'.format(host, quote_plus(nome)))
+    records = (r or {}).get('data') or []
+    if isinstance(records, dict):
+        records = records.get('data') or []
+    for rec in records:
+        if str(rec.get('id')) == m.group(1):
+            item.anilist_id, item.mal_id = rec.get('anilist_id'), rec.get('mal_id')
+            break
+    return item.anilist_id, item.mal_id
+
+
+def _numera(item, elementi, ultimo=None):
+    # titoli e numeri di TMDB; chi ha rinumerato la serie a mano tiene i suoi numeri
+    from channels import tmdb_anime
+    anilist, mal = _id_sito(item)
+    tmdb_anime.numera([(e, e.number) for e in elementi], anilist, mal, ultimo)
+
+
+def _elenco_episodi(item):
     itemlist = []
     title = 'Parte' if (item.type or '').lower() == 'movie' else 'Episodio'
 
@@ -575,19 +647,52 @@ def episodios(item):
                    action='findvideos',
                    contentType='episode',
                    scws_id=it['scws_id'],
+                   number=it['number'],
+                   elenco_anime=True,
                    url = '{}/{}'.format(base, it['id'])
                   )
         )
 
+    return itemlist
+
+
+def episodios(item):
+    support.info()
+    from channels import tmdb_anime
+    videoteca = tmdb_anime.dalla_videoteca(item)
+    itemlist = _elenco_episodi(item)
+
     if inspect.stack(0)[1][3] not in ['find_episodes']:
         autorenumber.start(itemlist, item)
+    if itemlist and not videoteca and (item.type or '').lower() != 'movie' and not _rinumerata(item):
+        _numera(item, itemlist)
     support.videolibrary(itemlist, item)
 
     return itemlist
 
 
+def _rinumerata(item):
+    from platformcode import autorenumber
+    return bool(autorenumber.load(item).get((item.fulltitle or '').strip(), {}).get('episodes'))
+
+
+def episodio_successivo(item):
+    # chiamata da platformcode/next_episode.py: ogni episodio ha il suo indirizzo, si prende quello dopo nell'elenco
+    from channels import tmdb_anime
+    serie = item.clone(fulltitle=item.show or item.contentSerieName)
+    elenco = _elenco_episodi(serie)
+    indirizzi = [e.url for e in elenco]
+    if item.url not in indirizzi or indirizzi.index(item.url) + 1 >= len(elenco):
+        return None
+    prossimo = elenco[indirizzi.index(item.url) + 1]
+    _numera(serie, [prossimo], tmdb_anime.ultimo_numero(elenco))
+    return tmdb_anime.successivo(item, prossimo)
+
+
 def findvideos(item):
     from core import channeltools
+    from channels import tmdb_anime
+    from platformcode import next_episode
 
     if not getattr(item, 'scws_id', None):
         episodes, base = get_episodes(item)
@@ -595,6 +700,21 @@ def findvideos(item):
             item.scws_id = episodes[0]['scws_id']
             item.url = '{}/{}'.format(base, episodes[0]['id'])
 
+    if not tmdb_anime.dalla_videoteca(item):
+        if item.contentType == 'movie':
+            tmdb_anime.id_film(item, *_id_sito(item))
+        elif item.contentType == 'episode' and not item.elenco_anime and not item.auto_next:
+            # aperto da "Ultimi Episodi": il numero non e ancora quello di TMDB
+            m = re.search(r'/(\d+)$', item.url or '')
+            serie = item.clone(url=item.url[:m.start()] if m else item.url)
+            episodes, base = get_episodes(serie)
+            for ep in episodes:
+                if m and str(ep['id']) == m.group(1):
+                    item.number = ep['number']
+                    item.anilist_id, item.mal_id = serie.anilist_id, serie.mal_id
+                    _numera(item, [item])
+        next_episode.registra(item)  # per la finestra dell'episodio successivo
+
     itemlist = [item.clone(title=channeltools.get_channel_parameters(item.channel)['title'],
                            url=item.url, server='streamingcommunityws')]
-    return support.server(item, itemlist=itemlist, referer=False)
+    return support.server(item, itemlist=itemlist, referer=False)

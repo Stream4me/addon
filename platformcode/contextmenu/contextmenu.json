@@ -2,5 +2,7 @@
     "platformcode.contextmenu.search",
     "platformcode.contextmenu.tvshow_options",
     "platformcode.contextmenu.trailer",
-    "platformcode.contextmenu.show_servers"
+    "platformcode.contextmenu.show_servers",
+    "platformcode.contextmenu.trakt",
+    "platformcode.contextmenu.saga"
 ]

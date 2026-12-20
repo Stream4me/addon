@@ -41,6 +41,8 @@ def build_menu():
     contextmenuactions = []
 
     for itemmodule in contextmenu_settings:
+        if mediatype in ('set', 'tag') and itemmodule != 'platformcode.contextmenu.saga':
+            continue  # sulle cartelle delle liste (saga o tag) solo la voce per toglierle dalla videoteca
         logger.debug('check contextmenu', itemmodule)
         module = __import__(itemmodule, None, None, [itemmodule])
 
@@ -66,7 +68,13 @@ def empty_item():
 
 
 if __name__ == '__main__':
-    build_menu()
+    try:
+        build_menu()
+    finally:
+        # come in default.py: la ricerca da qui apre l'archivio (cache TMDB e DNS) e il suo thread resterebbe vivo,
+        # Kodi aspetterebbe lo script per sempre e in chiusura resterebbe bloccato
+        from core import script_ended
+        script_ended()
 
 
 

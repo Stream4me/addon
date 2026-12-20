@@ -39,7 +39,7 @@ ATTESA_SERVER_ALTRI = 2  # dopo il primo server valido, secondi concessi agli al
 # Persone, Cerca e TheMovieDb. Film, Serie TV e Persone mostrano subito le sezioni; TheMovieDb le raggruppa in
 # sottosezioni. Voci: (titolo, azione, argomento). L'azione 'lista' apre l'elenco di titoli di quel percorso TMDB.
 MENU_FILM = [
-    ('Popolare', 'lista', 'movie/popular'),
+    ('Popolare', 'lista', 'movie/popular?region=IT'),
     ('Più apprezzati', 'lista', 'movie/top_rated'),
     ('In arrivo', 'lista', 'movie/upcoming?region=IT'),
     ('Di tendenza oggi', 'lista', 'trending/movie/day'),
@@ -75,9 +75,49 @@ MENU_PERSONE = [
     ('Di tendenza questa settimana', 'persone', 'trending/person/week'),
 ]
 
+# Trakt, con le voci di TMDb Helper: prima quelle dell'account, poi quelle uguali per tutti (anche senza accesso)
+TRAKT_ICONA = 'http://i.imgur.com/5sQjjuk.png'
+MENU_TRAKT_ACCOUNT = [
+    ('Watchlist Film', 'lista', 'trakt/watchlist/movie'),
+    ('Watchlist Serie TV', 'lista', 'trakt/watchlist/tv'),
+    ('Collezione Film', 'lista', 'trakt/collezione/movie'),
+    ('Collezione Serie TV', 'lista', 'trakt/collezione/tv'),
+    ('Preferiti Film', 'lista', 'trakt/preferiti/movie'),
+    ('Preferiti Serie TV', 'lista', 'trakt/preferiti/tv'),
+    ('Visti di recente Film', 'lista', 'trakt/recenti/movie'),
+    ('Visti di recente Serie TV', 'lista', 'trakt/recenti/tv'),
+    ('I tuoi più visti Film', 'lista', 'trakt/miei_piu_visti/movie'),
+    ('I tuoi più visti Serie TV', 'lista', 'trakt/miei_piu_visti/tv'),
+    ('Da guardare Film', 'lista', 'trakt/da_guardare/movie'),
+    ('Da guardare Serie TV', 'lista', 'trakt/da_guardare/tv'),
+    ('Consigliati per te Film', 'lista', 'trakt/consigliati/movie'),
+    ('Consigliati per te Serie TV', 'lista', 'trakt/consigliati/tv'),
+    ('Basato sui visti di recente Film', 'lista', 'trakt_basato/recenti/movie'),
+    ('Basato sui visti di recente Serie TV', 'lista', 'trakt_basato/recenti/tv'),
+    ('Basato sui tuoi più visti Film', 'lista', 'trakt_basato/miei_piu_visti/movie'),
+    ('Basato sui tuoi più visti Serie TV', 'lista', 'trakt_basato/miei_piu_visti/tv'),
+    ('Il tuo calendario', 'lista', 'trakt_calendario'),
+    ('Le tue serie in onda questa settimana', 'lista', 'trakt_settimana'),
+    ('Prossime uscite delle tue serie', 'lista', 'trakt_prossime_uscite'),
+    ('Calendario prime puntate delle tue serie', 'lista', 'trakt_cal/premiere'),
+    ('Calendario serie nuove tra le tue', 'lista', 'trakt_cal/nuove'),
+    ('Calendario di tutte le serie', 'lista', 'trakt_cal/tutte'),
+]
+MENU_TRAKT = [
+    ('Di tendenza Film', 'lista', 'trakt/tendenza/movie'),
+    ('Di tendenza Serie TV', 'lista', 'trakt/tendenza/tv'),
+    ('Popolari Film', 'lista', 'trakt/popolari/movie'),
+    ('Popolari Serie TV', 'lista', 'trakt/popolari/tv'),
+    ('Più visti Film', 'lista', 'trakt/piu_visti/movie'),
+    ('Più visti Serie TV', 'lista', 'trakt/piu_visti/tv'),
+    ('Più attesi Film', 'lista', 'trakt/attesi/movie'),
+    ('Più attesi Serie TV', 'lista', 'trakt/attesi/tv'),
+    ('Botteghino Film', 'lista', 'trakt/botteghino/movie'),
+]
+
 # TheMovieDb: le sezioni con piu voci sono sottosezioni, quelle con una sola voce si aprono direttamente
 GRUPPI = [
-    ('Popolare', [('Popolare Film', 'lista', 'movie/popular'), ('Popolare Serie TV', 'lista', 'tv/popular'),
+    ('Popolare', [('Popolare Film', 'lista', 'movie/popular?region=IT'), ('Popolare Serie TV', 'lista', 'tv/popular'),
                   ('Popolare Persone', 'persone', 'person/popular')]),
     ('Più apprezzati', [('Più apprezzati Film', 'lista', 'movie/top_rated'),
                         ('Più apprezzati Serie TV', 'lista', 'tv/top_rated')]),
@@ -106,7 +146,10 @@ GRUPPI = [
 # @support.menu. Per le poche voci che quel riconoscimento non copre si indica l'icona a mano.
 ICONE_A_MANO = {'collezioni': 'movie', 'più apprezzati': 'top_rated', 'di tendenza': 'popular', 'persone': 'star',
                 'provider': 'on_the_air', 'entrate': 'top_rated', 'libreria': 'videolibrary', 'cronologia': 'update',
-                'continua': 'update', 'prossimi episodi': 'on_the_air'}
+                'continua': 'update', 'prossimi episodi': 'on_the_air', 'watchlist': 'favorites',
+                'collezione': 'videolibrary', 'preferiti': 'favorites', 'visti di recente': 'update',
+                'più visti': 'popular', 'popolari': 'popular', 'consigliati': 'star', 'calendario': 'on_the_air',
+                'più attesi': 'news', 'botteghino': 'top_rated'}
 
 
 def _icona(titolo):
@@ -159,11 +202,8 @@ def mainlist(item):
         return [Item(channel=item.channel, title='Cerca', action='search', contentType=c, globalsearch=True, folder=True)
                 for c in ('movie', 'tvshow')]
     itemlist = [_cartella(item, 'Film', 'menu_film'), _cartella(item, 'Serie TV', 'menu_serie'),
-                _cartella(item, 'Cerca', 'menu_cerca')]
-    from core import trakt_tools
-    if trakt_tools.is_active():
-        itemlist += [_cartella(item, 'Continua a guardare', 'lista', 'trakt_continua'),
-                     _cartella(item, 'Prossimi episodi', 'lista', 'trakt_prossimi')]
+                _cartella(item, 'Cerca', 'menu_cerca'), _cartella(item, 'Trakt', 'menu_trakt')]
+    itemlist[-1].thumbnail = TRAKT_ICONA
     support.channel_config(item, itemlist)
     return itemlist
 
@@ -177,12 +217,42 @@ def _cerca_cartella(item, titolo, contenuto, args=''):
 
 def menu_film(item):
     return [_cerca_cartella(item, 'Cerca', 'movie'), _scopri_cartella(item, 'movie')] + \
-           [_cartella(item, *voce) for voce in MENU_FILM]
+           [_cartella(item, *voce) for voce in MENU_FILM] + _cartelle_trakt(item, 'movie')
 
 
 def menu_serie(item):
     return [_cerca_cartella(item, 'Cerca', 'tvshow'), _scopri_cartella(item, 'tv')] + \
-           [_cartella(item, *voce) for voce in MENU_SERIE]
+           [_cartella(item, *voce) for voce in MENU_SERIE] + _cartelle_trakt(item, 'tv')
+
+
+def _cartelle_trakt(item, tipo):
+    # le liste dell'account piu usate anche nei menu Film e Serie TV
+    from core import trakt_tools
+    if not trakt_tools.is_logged_in():
+        return []
+    return [_cartella(item, 'Watchlist di Trakt', 'lista', 'trakt/watchlist/' + tipo),
+            _cartella(item, 'Consigliati per te da Trakt', 'lista', 'trakt/consigliati/' + tipo)]
+
+
+def menu_trakt(item):
+    from core import trakt_tools
+    itemlist = []
+    if trakt_tools.is_active():
+        itemlist += [_cartella(item, 'Continua a guardare', 'lista', 'trakt_continua'),
+                     _cartella(item, 'Prossimi episodi', 'lista', 'trakt_prossimi')]
+    if trakt_tools.is_logged_in():
+        itemlist += [_cartella(item, *voce) for voce in MENU_TRAKT_ACCOUNT]
+    else:
+        itemlist.append(Item(channel=item.channel, title=support.typo('Accedi a Trakt', 'bold'), action='accedi_trakt',
+                             thumbnail=TRAKT_ICONA, folder=False))
+    return itemlist + [_cartella(item, *voce) for voce in MENU_TRAKT]
+
+
+def accedi_trakt(item):
+    from core import trakt_tools
+    trakt_tools.login_trakt()
+    if trakt_tools.is_logged_in():
+        platformtools.itemlist_refresh()
 
 
 def menu_persone(item):
@@ -190,8 +260,8 @@ def menu_persone(item):
 
 
 def menu_cerca(item):
-    return [_cerca_cartella(item, 'Cerca film', 'movie'), _cerca_cartella(item, 'Cerca serie TV', 'tvshow'),
-            _cerca_cartella(item, 'Cerca persone', 'undefined', 'persone')]
+    return [_cerca_cartella(item, 'Cerca Film', 'movie'), _cerca_cartella(item, 'Cerca Serie TV', 'tvshow'),
+            _cerca_cartella(item, 'Cerca Persone', 'undefined', 'persone')]
 
 
 def menu_tmdb(item):
@@ -416,6 +486,12 @@ def _elemento(r, tipo, base, latini=None):
         info['duration'] = int(minuti) * 60  # Kodi vuole i secondi
     poster = (IMG + 'w500' + r['poster_path']) if r.get('poster_path') else support.thumb('movie')
     fanart = (IMG + 'original' + r['backdrop_path']) if r.get('backdrop_path') else ''
+    # con tmdb_stat la videoteca non cerca di nuovo il titolo: copertina e sfondo si passano qui, altrimenti
+    # la serie o il film aggiunti alla videoteca restano senza
+    if r.get('poster_path'):
+        info['thumbnail'] = poster
+    if fanart:
+        info['fanart'] = fanart
     comuni = dict(channel=base.channel, title=titolo, fulltitle=nome, show=nome,
                   thumbnail=poster if COPERTINE else '', fanart=fanart,
                   plot=r.get('overview') or '', tmdb=str(tmdb_id),
@@ -481,12 +557,20 @@ def peliculas(item):
                    'scheda_collezione': collezione, 'filmografia_persona': filmografia,
                    'cerca_cartella': cerca_cartella, 'cerca_storico': cerca_storico, 'cerca_cancella': cerca_cancella,
                    'calendario_libreria': calendario_libreria, 'in_onda_libreria': in_onda_libreria,
-                   'trakt_continua': trakt_continua, 'trakt_prossimi': trakt_prossimi}
+                   'trakt_continua': trakt_continua, 'trakt_prossimi': trakt_prossimi,
+                   'trakt_calendario': trakt_calendario, 'trakt_settimana': trakt_settimana,
+                   'trakt_prossime_uscite': trakt_prossime_uscite}
     if item.args in smistamento:
         return smistamento[item.args](item)
+    if (item.args or '').startswith('trakt/'):
+        return trakt_elenco(item)
+    if (item.args or '').startswith('trakt_basato/'):
+        return trakt_basato(item)
+    if (item.args or '').startswith('trakt_cal/'):
+        return trakt_cal(item)
     if 'person' in (item.args or '').split('?')[0].split('/'):
         return persone(item)
-    percorso = _date(item.args or ('movie/popular' if item.contentType == 'movie' else 'tv/popular'))
+    percorso = _date(item.args or ('movie/popular?region=IT' if item.contentType == 'movie' else 'tv/popular'))
     if 'with_crew=' in percorso:
         return _film_diretti(item, percorso)
     tipo = 'movie' if 'movie' in percorso.split('?')[0] else 'tv'
@@ -560,6 +644,33 @@ SCOPRI_ETA = {'movie': ['T', '6+', '10+', '14+', '18+'], 'tv': ['T', 'VM14', 'VM
 # piattaforme mostrate subito nella finestra (id TMDB), le altre sono in "Scegli..."
 SCOPRI_PIATTAFORME = [8, 119, 337, 350, 39, 29, 531, 1899, 222, 359, 109, 283, 300]
 SCOPRI_SCEGLI = 'Scegli...'
+
+# Voce Studio (film) e Rete (serie) dei filtri: i principali con il codice di TMDB, senza doverli scrivere. Gli studi
+# su TMDB sono centinaia di migliaia: per gli altri c'e "Cerca un altro..." (id 0) che fa scrivere il nome
+SCOPRI_STUDI = [[2, 'Walt Disney Pictures'], [3, 'Pixar'], [420, 'Marvel Studios'], [1, 'Lucasfilm Ltd.'],
+                [9993, 'DC Entertainment'], [174, 'Warner Bros. Pictures'], [33, 'Universal Pictures'],
+                [4, 'Paramount Pictures'], [5, 'Columbia Pictures'], [127928, '20th Century Studios'],
+                [521, 'DreamWorks Animation'], [6704, 'Illumination'], [10342, 'Studio Ghibli'], [41077, 'A24'],
+                [155990, 'Rai Cinema'], [6246, 'Medusa Film'],
+                [6125, 'Walt Disney Animation Studios'], [184898, 'DC Studios'], [25, '20th Century Fox'],
+                [2251, 'Sony Pictures Animation'], [7, 'DreamWorks Pictures'], [9383, 'Blue Sky Studios'],
+                [5542, 'Toei Animation'], [923, 'Legendary Pictures'], [1632, 'Lionsgate'], [21, 'Metro-Goldwyn-Mayer'],
+                [12, 'New Line Cinema'], [56, 'Amblin Entertainment'], [3172, 'Blumhouse Productions'],
+                [178464, 'Netflix'], [10146, 'Focus Features'], [127929, 'Searchlight Pictures'], [14, 'Miramax'],
+                [491, 'Summit Entertainment'], [11537, 'LAIKA'], [297, 'Aardman'], [882, 'TOHO'], [779, 'Lucky Red'],
+                [10102, 'Cattleya'], [18156, 'Indiana Production'], [4753, 'Filmauro'], [21246, 'Wildside'],
+                [47, 'Constantin Film'], [694, 'StudioCanal'], [9, 'Gaumont'], [7981, 'Pathé']]
+SCOPRI_RETI = [[213, 'Netflix'], [1024, 'Prime Video'], [2739, 'Disney+'], [2552, 'Apple TV'], [49, 'HBO'],
+               [3186, 'HBO Max'], [4330, 'Paramount+'], [1063, 'Sky Atlantic'], [533, 'Rai 1'], [236, 'Rai 2'],
+               [537, 'Canale 5'], [402, 'Italia 1'], [3463, 'RaiPlay'], [1112, 'Crunchyroll'],
+               [547, 'Rai 3'], [779, 'Rete 4'], [948, 'LA7'], [1822, 'NOVE'], [1076, 'Sky Uno'], [1422, 'Rai Gulp'],
+               [3089, 'Rai YoYo'], [453, 'Hulu'], [3353, 'Peacock'], [174, 'AMC'], [88, 'FX'], [67, 'Showtime'],
+               [318, 'STARZ'], [6, 'NBC'], [16, 'CBS'], [2, 'ABC'], [19, 'FOX'], [71, 'The CW'], [4, 'BBC One'],
+               [26, 'Channel 4'], [56, 'Cartoon Network'], [13, 'Nickelodeon'], [54, 'Disney Channel'],
+               [80, 'Adult Swim'], [47, 'Comedy Central'], [614, 'TOKYO MX'], [98, 'TV Tokyo'], [1, 'Fuji TV'],
+               [57, 'Nippon TV'], [173, 'AT-X']]
+SCOPRI_STUDI_SUBITO = 16                         # quanti dei primi si scelgono subito dall'elenco della finestra
+SCOPRI_RETI_SUBITO = 14
 # senza un minimo di voti l'ordine per voto mette in cima titoli votati da una o due persone
 SCOPRI_MINIMO_PER_VOTO = '200'
 
@@ -615,7 +726,10 @@ def scopri_cartella(item):
         itemlist[-1].tipo_scopri = tipo
         itemlist[-1].context = [{'title': titolo, 'action': azione, 'channel': item.channel} for titolo, azione in
                                 (('Modifica', 'scopri_modifica'), ('Rinomina', 'scopri_rinomina'),
-                                 ('Cancella', 'scopri_cancella_una'))]
+                                 ('Cancella', 'scopri_cancella_una'), ('Aggiungi alla videoteca', 'aggiungi_lista'))]
+    itemlist.append(Item(channel=item.channel, title=support.typo('Aggiungi liste alla videoteca', 'bold'),
+                         action='aggiungi_liste', tipo_scopri=tipo, thumbnail=support.thumb('videolibrary'),
+                         folder=False))
     itemlist.append(Item(channel=item.channel, title=support.typo('Cancella ricerche salvate', 'bold'),
                          action='peliculas', args='scopri_cancella', tipo_scopri=tipo,
                          thumbnail=support.thumb('delete'), folder=False))
@@ -674,6 +788,369 @@ def scopri_cancella_una(item):
     tipo = item.tipo_scopri or 'movie'
     _scrivi_scoperte(tipo, [s for s in _leggi_scoperte(tipo) if s.get('percorso') != item.args])
     _aggiorna_scoperte(tipo)
+
+
+# Liste intere in videoteca: una ricerca salvata di "Da scoprire" (dal suo menu contestuale), piu ricerche scelte
+# dall'elenco, oppure una collezione. Ogni film o serie entra come titolo a se, come con l'aggiunta singola, senza un
+# avviso per titolo: alla fine un solo riepilogo e una sola scansione della libreria di Kodi
+
+PAGINE_LISTA = [(1, '1 pagina (20 titoli)'), (2, '2 pagine (40 titoli)'), (3, '3 pagine (60 titoli)'),
+                (5, '5 pagine (100 titoli)'), (25, 'Tutte (fino a 500 titoli)')]
+
+
+def _quante_pagine():
+    scelta = platformtools.dialog_select('Quante pagine di ogni lista?', [p[1] for p in PAGINE_LISTA])
+    return PAGINE_LISTA[scelta][0] if scelta > -1 else 0
+
+
+def _titoli_lista(item, percorso, pagine):
+    titoli = []
+    for pagina in range(1, pagine + 1):
+        voci = peliculas(Item(channel=item.channel, action='peliculas', args=percorso, page=pagina))
+        nuove = [v for v in voci if v.infoLabels.get('tmdb_id') and v.contentType in ('movie', 'tvshow')]
+        titoli += nuove
+        if len(nuove) == len(voci):  # niente "Successivo": era l'ultima pagina
+            break
+    return titoli
+
+
+def _salva_titolo(el):
+    # (esito, cartella): esito 'nuovo', 'presente' o 'errore'
+    from core import videolibrarytools
+    if el.contentType == 'movie':
+        film = el.clone(action='findvideos', from_action='', from_channel='')
+        insertados, sobreescritos, fallidos, path = videolibrarytools.save_movie(film, silent=True)
+    else:
+        # numerazione_originale: niente finestra per scegliere la numerazione degli episodi, si usa quella di TMDB
+        serie = el.clone(action='episodios', season='', contentType='tvshow', from_action='', from_channel='',
+                         numerazione_originale=True)
+        episodi = episodios(serie)
+        if not episodi:
+            return 'errore', ''
+        insertados, sobreescritos, fallidos, path = videolibrarytools.save_tvshow(serie, episodi, silent=True)
+    if fallidos == -1 or not path:
+        return 'errore', path
+    return ('nuovo' if insertados else 'presente'), path
+
+
+# generi di TMDB in italiano, per riconoscerli nel nome delle ricerche salvate prima dei filtri
+GENERI_TMDB = set(['action & adventure', 'animazione', 'avventura', 'azione', 'commedia', 'crime', 'documentario',
+                   'dramma', 'famiglia', 'fantascienza', 'fantasy', 'guerra', 'horror', 'kids', 'mistero', 'musica',
+                   'news', 'reality', 'romance', 'sci-fi & fantasy', 'soap', 'storia', 'talk', 'thriller',
+                   'televisione film', 'war & politics', 'western'])
+
+
+def _nome_cartella(nome, filtri=None):
+    # nome proposto per la cartella di Kodi: "Film: Marvel Studios, per popolarità" -> "Marvel Studios". I generi
+    # sono solo filtri: si tolgono, se resta altro ("Film: Azione, Marvel, per popolarità" -> "Marvel")
+    for inizio in ('Film: ', 'Serie TV: '):
+        if nome.startswith(inizio):
+            nome = nome[len(inizio):]
+    parti = [x for x in nome.split(', per ')[0].split(', ') if not x.startswith('senza ')]  # filtri di esclusione
+    generi = set(x[1].lower() for x in (filtri or {}).get('genere') or [] if len(x) > 1 and x[1]) | GENERI_TMDB
+    resto = [x for x in parti if not set(g.strip().lower() for g in x.split(' e ')) <= generi]
+    resto = [x[3:] if x.startswith('su ') else x for x in resto]  # piattaforma: "su Netflix" -> "Netflix"
+    return ', '.join(resto or parti).replace(' - Collezione', '').strip()
+
+
+def _chiedi_cartella(nome, salvata=None):
+    # None = annullato; '' = nessuna cartella. Si propone lo studio (Marvel Studios, non "Azione, Marvel Studios": il
+    # genere e' solo un filtro), anche se gli studi sono piu di uno; senza studi la prima parola chiave
+    filtri = (salvata or {}).get('filtri') or {}
+    proposto = ''
+    for chiave in ('studio', 'parole'):
+        scelti = [x for x in filtri.get(chiave) or [] if len(x) > 1 and x[1]]
+        if scelti:
+            proposto = scelti[0][1]
+            break
+    if not proposto:
+        proposto = _nome_cartella(nome, filtri)
+    testo = platformtools.dialog_input(proposto, 'Saga in Kodi per "%s" (vuoto = nessuna)' % nome)
+    return None if testo is None else testo.strip()
+
+
+def _cartelle(titoli, nome_cartella):
+    return {(t.contentType, str(t.infoLabels.get('tmdb_id'))): {nome_cartella} for t in titoli} if nome_cartella else {}
+
+
+# Copertina di una saga fatta dal logo di uno studio: i loghi di TMDB sono larghi e Kodi li taglierebbe nel formato
+# locandina, quindi si crea una locandina verticale col logo al centro. PNG letto e scritto senza librerie esterne
+def _png_rgba(dati):
+    # PNG a 8 bit (grigio, RGB, tavolozza, grigio+alfa, RGBA, senza interlacciamento) -> (larghezza, altezza, righe RGBA)
+    import struct, zlib
+    if dati[:8] != b'\x89PNG\r\n\x1a\n':
+        return None
+    pos, idat, tavolozza, trasp = 8, b'', None, b''
+    while pos < len(dati):
+        lung, tipo = struct.unpack('>I4s', dati[pos:pos + 8])
+        corpo = dati[pos + 8:pos + 8 + lung]
+        if tipo == b'IHDR':
+            w, h, prof, colore, _, _, interl = struct.unpack('>IIBBBBB', corpo)
+        elif tipo == b'PLTE':
+            tavolozza = corpo
+        elif tipo == b'tRNS':
+            trasp = corpo
+        elif tipo == b'IDAT':
+            idat += corpo
+        pos += 12 + lung
+    if prof != 8 or interl or colore not in (0, 2, 3, 4, 6):
+        return None
+    bpp = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}[colore]
+    grezzo = zlib.decompress(idat)
+    stride = w * bpp
+    righe, prima, i = [], bytearray(stride), 0
+    for _ in range(h):
+        filtro = grezzo[i]
+        r = bytearray(grezzo[i + 1:i + 1 + stride])
+        i += 1 + stride
+        for x in range(stride):
+            a = r[x - bpp] if x >= bpp else 0
+            b = prima[x]
+            c = prima[x - bpp] if x >= bpp else 0
+            if filtro == 1:
+                r[x] = (r[x] + a) & 255
+            elif filtro == 2:
+                r[x] = (r[x] + b) & 255
+            elif filtro == 3:
+                r[x] = (r[x] + ((a + b) >> 1)) & 255
+            elif filtro == 4:
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                r[x] = (r[x] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+        prima = r
+        rgba = bytearray(w * 4)
+        for x in range(w):
+            if colore == 6:
+                rgba[x * 4:x * 4 + 4] = r[x * 4:x * 4 + 4]
+            elif colore == 2:
+                rgba[x * 4:x * 4 + 4] = r[x * 3:x * 3 + 3] + b'\xff'
+            elif colore == 0:
+                rgba[x * 4:x * 4 + 4] = bytes((r[x], r[x], r[x], 255))
+            elif colore == 4:
+                rgba[x * 4:x * 4 + 4] = bytes((r[x * 2], r[x * 2], r[x * 2], r[x * 2 + 1]))
+            else:
+                k = r[x]
+                rgba[x * 4:x * 4 + 4] = tavolozza[k * 3:k * 3 + 3] + bytes((trasp[k] if k < len(trasp) else 255,))
+        righe.append(rgba)
+    return w, h, righe
+
+
+def _png(w, h, righe):
+    import struct, zlib
+    grezzo = b''.join(b'\x00' + bytes(r) for r in righe)
+    def blocco(tipo, corpo):
+        return struct.pack('>I', len(corpo)) + tipo + corpo + struct.pack('>I', zlib.crc32(tipo + corpo) & 0xffffffff)
+    return (b'\x89PNG\r\n\x1a\n' + blocco(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)) +
+            blocco(b'IDAT', zlib.compress(grezzo, 6)) + blocco(b'IEND', b''))
+
+
+def _locandina_con_logo(logo, larghezza=500, altezza=750):
+    # locandina verticale con il logo (largo) al centro, su fondo scuro o chiaro secondo i colori del logo
+    letto = _png_rgba(logo)
+    if not letto:
+        return None
+    w, h, righe = letto
+    somma = n = 0
+    for r in righe:
+        for x in range(0, w * 4, 16):
+            if r[x + 3] > 128:
+                somma += 0.3 * r[x] + 0.59 * r[x + 1] + 0.11 * r[x + 2]
+                n += 1
+    fondo = (232, 232, 232) if n and somma / n < 70 else (20, 20, 24)
+    scala = min((larghezza * 0.84) / w, (altezza * 0.4) / h)
+    lw, lh = max(1, int(w * scala)), max(1, int(h * scala))
+    x0, y0 = (larghezza - lw) // 2, (altezza - lh) // 2
+    tela = []
+    for y in range(altezza):
+        riga = bytearray(bytes(fondo) * larghezza)
+        if y0 <= y < y0 + lh:
+            sorgente = righe[min(h - 1, int((y - y0) / scala))]
+            for x in range(lw):
+                sx = min(w - 1, int(x / scala)) * 4
+                al = sorgente[sx + 3]
+                if al:
+                    d = (x0 + x) * 3
+                    for c in range(3):
+                        riga[d + c] = (sorgente[sx + c] * al + fondo[c] * (255 - al)) // 255
+        tela.append(riga)
+    return _png(larghezza, altezza, tela)
+
+
+def _locandina_saga(nome_saga, url_logo):
+    # percorso locale della locandina creata (nel nome un hash del logo, cosi Kodi non mostra quella vecchia in cache)
+    import hashlib, os, xbmcvfs
+    from urllib.request import urlopen, Request
+    logo = urlopen(Request(url_logo, headers={'User-Agent': 'Mozilla/5.0'}), timeout=15).read()
+    immagine = _locandina_con_logo(logo)
+    if not immagine:
+        return ''
+    cartella = xbmcvfs.translatePath('special://profile/addon_data/plugin.video.s4me/saghe')
+    os.makedirs(cartella, exist_ok=True)
+    nome = '%s_%s.png' % (''.join(c if c.isalnum() else '_' for c in nome_saga.lower()).strip('_') or 'saga',
+                          hashlib.md5(url_logo.encode()).hexdigest()[:8])
+    percorso = os.path.join(cartella, nome)
+    with open(percorso, 'wb') as f:
+        f.write(immagine)
+    return percorso
+
+
+def _arte_saga(nome_saga, titoli, studio='', collezione=''):
+    # copertina della saga in Kodi: quella della collezione di TMDB, altrimenti il logo dello studio (dal filtro della
+    # ricerca o cercato per nome: Marvel -> logo Marvel, Disney -> logo Disney). Sfondo: quello del primo titolo
+    arte = {}
+    try:
+        if collezione:
+            dati = _scheda_collezione(collezione)
+            if dati.get('poster_path'):
+                arte['poster'] = IMG + 'w500' + dati['poster_path']
+            if dati.get('backdrop_path'):
+                arte['fanart'] = IMG + 'original' + dati['backdrop_path']
+        if 'poster' not in arte:
+            logo = ''
+            if studio:
+                logo = (tmdb.Tmdb.get_json(_tmdb('company/%s' % studio)) or {}).get('logo_path') or ''
+            if not logo:
+                trovati = [r for r in (tmdb.Tmdb.get_json(_tmdb('search/company?query=%s' % quote(nome_saga))) or {})
+                           .get('results') or [] if r.get('logo_path')]
+                uguale = [r for r in trovati if (r.get('name') or '').lower() == nome_saga.lower()]
+                logo = (uguale or trovati or [{}])[0].get('logo_path') or ''
+            if logo:
+                arte['clearlogo'] = IMG + 'original' + logo
+                try:
+                    arte['poster'] = _locandina_saga(nome_saga, IMG + 'w500' + logo) or arte['clearlogo']
+                except Exception:
+                    logger.error('tmdb: locandina della saga %s non creata' % nome_saga)
+                    arte['poster'] = arte['clearlogo']
+    except Exception:
+        logger.error('tmdb: copertina della saga %s non trovata' % nome_saga)
+    if 'fanart' not in arte:
+        fondo = next((t.infoLabels.get('fanart') or t.fanart for t in titoli if t.infoLabels.get('fanart') or t.fanart), '')
+        if fondo:
+            arte['fanart'] = fondo
+    return arte
+
+
+def _studio(salvata):
+    # id dello studio della ricerca salvata, se ne ha uno solo
+    studi = (salvata.get('filtri') or {}).get('studio') or []
+    return str(studi[0][0]) if len(studi) == 1 else ''
+
+
+def _aggiungi_titoli(titoli, nome, cartelle=None, arte=None):
+    # finche dura, il servizio non ricarica la Home di Kodi (vedi xbmc_videolibrary.lavoro_videoteca)
+    from platformcode import xbmc_videolibrary
+    xbmc_videolibrary.lavoro_videoteca(True)
+    try:
+        _aggiungi_titoli_lavoro(titoli, nome, cartelle, arte)
+    finally:
+        xbmc_videolibrary.lavoro_videoteca(False)
+
+
+def _aggiungi_titoli_lavoro(titoli, nome, cartelle=None, arte=None):
+    # cartelle: {(tipo, tmdb_id): {nomi}}: in Kodi la lista diventa una saga, cioe una cartella in Film
+    from platformcode import xbmc_videolibrary
+    # film non ancora usciti, anche quelli senza data di uscita (solo annunciati): non hanno niente da vedere
+    titoli = [t for t in titoli if t.action != 'non_uscito' and (t.contentType != 'movie' or t.data_uscita)]
+    if not titoli:
+        platformtools.dialog_notification('Videoteca', 'Nessun titolo da aggiungere')
+        return
+    if not platformtools.dialog_yesno('Videoteca', 'Aggiungere %d titoli alla videoteca?\n%s\n'
+                                      'Ogni titolo entra come voce a sé, quelli già presenti si saltano.'
+                                      % (len(titoli), nome)):
+        return
+    trakt = config.get_setting('trakt_sync') and not xbmc_videolibrary.script_trakt_attivo()
+    progresso = platformtools.dialog_progress('Videoteca', nome)
+    conti = {'nuovo': 0, 'presente': 0, 'errore': 0}
+    salvati = set()
+    for n, el in enumerate(titoli):
+        if progresso.iscanceled():
+            break
+        progresso.update(int(n * 100 / len(titoli)), '%s\n%d di %d' % (el.contentTitle or el.contentSerieName,
+                                                                        n + 1, len(titoli)))
+        try:
+            esito, path = _salva_titolo(el)
+        except Exception:
+            import traceback
+            logger.error(traceback.format_exc())
+            esito, path = 'errore', ''
+        conti[esito] += 1
+        if esito != 'errore':
+            salvati.add((el.contentType, str(el.infoLabels.get('tmdb_id'))))
+        if esito == 'nuovo' and trakt:
+            # come l'aggiunta singola: quello gia visto su Trakt si segna subito
+            try:
+                if el.contentType == 'movie':
+                    xbmc_videolibrary.visto_film_da_s4me(path)
+                else:
+                    xbmc_videolibrary.visti_videoteca_da_s4me(path)
+            except Exception:
+                logger.error('tmdb: visti di Trakt non segnati per %s' % path)
+    progresso.close()
+    logger.info('tmdb: lista in videoteca (%s): %s' % (nome, conti))
+    platformtools.dialog_notification('Videoteca', '%d aggiunti, %d già presenti, %d non riusciti'
+                                      % (conti['nuovo'], conti['presente'], conti['errore']), time=8000)
+    if conti['nuovo'] and config.get_setting('videolibrary_kodi'):
+        xbmc_videolibrary.update()
+        if trakt:
+            xbmc_videolibrary.visti_dopo_scansione()
+    # anche i titoli gia presenti entrano nella cartella. Solo quelli in videoteca: i film non ancora usciti o non
+    # salvati non arriveranno mai nella libreria di Kodi, e cartelle_kodi li aspetterebbe un minuto
+    cartelle = dict((k, v) for k, v in (cartelle or {}).items() if k in salvati)
+    if cartelle:
+        xbmc_videolibrary.cartelle_kodi(cartelle, arte)
+
+
+def aggiungi_lista(item):
+    # menu contestuale di una ricerca salvata (percorso in item.args) o di una collezione (item.collezione)
+    # dal menu contestuale item.title e il nome della voce del menu: il nome della lista si prende a parte
+    if item.collezione:
+        nome = item.nome_lista or 'Collezione'
+        titoli = _parti_collezione(item, item.collezione)
+    else:
+        salvata = next((s for s in _leggi_scoperte(item.tipo_scopri or 'movie') if s.get('percorso') == item.args), {})
+        nome = salvata.get('nome') or 'Da scoprire'
+        pagine = _quante_pagine()
+        if not pagine:
+            return
+        titoli = _titoli_lista(item, item.args, pagine)
+    cartella = _chiedi_cartella(nome, None if item.collezione else salvata)
+    if cartella is None:
+        return
+    arte = {}
+    if cartella:
+        arte[cartella] = _arte_saga(cartella, titoli, '' if item.collezione else _studio(salvata), item.collezione)
+    _aggiungi_titoli(titoli, nome, _cartelle(titoli, cartella), arte)
+
+
+def aggiungi_liste(item):
+    # voce in "Da scoprire": si scelgono le ricerche salvate da mettere in videoteca
+    tipo = item.tipo_scopri or 'movie'
+    salvate = _leggi_scoperte(tipo)
+    if not salvate:
+        platformtools.dialog_notification('Videoteca', 'Nessuna ricerca salvata')
+        return
+    scelte = platformtools.dialog_multiselect('Liste da aggiungere alla videoteca', [s['nome'] for s in salvate])
+    if not scelte:
+        return
+    pagine = _quante_pagine()
+    if not pagine:
+        return
+    titoli, cartelle, arte = [], {}, {}
+    for i in scelte:
+        cartella = _chiedi_cartella(salvate[i]['nome'], salvate[i])
+        if cartella is None:
+            return
+        della_lista = _titoli_lista(item, salvate[i]['percorso'], pagine)
+        if cartella and cartella not in arte:
+            arte[cartella] = _arte_saga(cartella, della_lista, _studio(salvate[i]))
+        for el in della_lista:
+            chiave = (el.contentType, str(el.infoLabels.get('tmdb_id')))
+            if chiave not in cartelle:  # lo stesso titolo in due liste si aggiunge una volta sola, nelle due cartelle
+                cartelle[chiave] = set()
+                titoli.append(el)
+            if cartella:
+                cartelle[chiave].add(cartella)
+    _aggiungi_titoli(titoli, ', '.join(salvate[i]['nome'] for i in scelte), {k: v for k, v in cartelle.items() if v}, arte)
 
 
 def _scopri_generi(tipo):
@@ -759,7 +1236,13 @@ def _scopri_finestra(item, tipo, filtri):
         testo('testo_attori', 'Attori, separati da virgola')
         testo('testo_registi', 'Registi, separati da virgola')
     testo('testo_parole', 'Parole chiave in inglese')
-    testo('testo_studio', 'Studio (es. Disney)' if film else 'Rete (es. Netflix)')
+    principali_studi = SCOPRI_STUDI if film else SCOPRI_RETI
+    subito_studi = principali_studi[:SCOPRI_STUDI_SUBITO if film else SCOPRI_RETI_SUBITO]
+    ids_studi = [x[0] for x in principali_studi]
+    # scelti in passato fuori elenco (cercati per nome): restano tra le voci, gia segnati
+    altri_studi = [x for x in filtri.get('studio') or [] if x[0] not in ids_studi]
+    multiplo('studio', 'Studio' if film else 'Rete', 'Tutti' if film else 'Tutte', subito_studi,
+             principali_studi + altri_studi + [[0, 'Cerca un altro studio...' if film else "Cerca un'altra rete..."]])
     if not film:
         valori['in_onda'] = bool(filtri.get('in_onda'))
         controlli.append({'id': 'in_onda', 'type': 'bool', 'label': 'Con episodi in onda nei prossimi 7 giorni',
@@ -849,6 +1332,12 @@ def scopri_filtri(item, valori):
                 filtri[chiave] = [scelte['subito'][n - 2]]
             elif n == 1:
                 filtri[chiave] = _scopri_scegli(scelte['titolo'], scelte['tutte'], prima.get(chiave))
+                if filtri[chiave] and any(x[0] == 0 for x in filtri[chiave]):
+                    # "Cerca un altro...": il nome si scrive e si cerca su TMDB, come prima
+                    filtri[chiave] = [x for x in filtri[chiave] if x[0] != 0]
+                    testo = platformtools.dialog_input('', scelte['titolo'] + ' da cercare')
+                    trovati = _scopri_studi(testo, tipo) if testo else None
+                    filtri[chiave] += [x for x in trovati or [] if x[0] not in [y[0] for y in filtri[chiave]]]
                 if not filtri[chiave]:
                     return None
         elif n or chiave == 'ordine':
@@ -860,7 +1349,7 @@ def scopri_filtri(item, valori):
     if valori.get('in_onda'):
         filtri['in_onda'] = True
     for chiave, cerca in (('attori', lambda t: _scopri_nomi(t, 'person')), ('registi', lambda t: _scopri_nomi(t, 'person')),
-                          ('parole', lambda t: _scopri_nomi(t, 'keyword')), ('studio', lambda t: _scopri_studi(t, tipo))):
+                          ('parole', lambda t: _scopri_nomi(t, 'keyword'))):
         testo = str(valori.get('testo_' + chiave) or '').strip()
         if not testo:
             continue
@@ -1040,12 +1529,15 @@ def _serie_libreria():
     return ids
 
 
-def _prossime_puntate():
-    # [(data, scheda serie TMDB)] per le serie della libreria che hanno una puntata in arrivo
+def _prossime_puntate(ids=None):
+    # [(data, scheda serie TMDB)] per le serie che hanno una puntata in arrivo: quelle della libreria di Kodi,
+    # oppure quelle date (ids, per esempio le serie viste su Trakt)
     from concurrent import futures
-    ids = _serie_libreria()
+    da_trakt = ids is not None
+    ids = ids if da_trakt else _serie_libreria()
     if not ids:
-        platformtools.dialog_notification('TMDb', 'Nessuna serie nella libreria di Kodi')
+        platformtools.dialog_notification('TMDb', 'Nessuna serie vista su Trakt' if da_trakt else
+                                          'Nessuna serie nella libreria di Kodi')
         return []
 
     def scheda(id_serie):
@@ -1064,7 +1556,8 @@ def _prossime_puntate():
             prossime.append((pross['air_date'], r, pross))
     prossime.sort(key=lambda x: x[0])
     if not prossime:
-        platformtools.dialog_notification('TMDb', 'Nessuna puntata in arrivo per le serie della libreria')
+        platformtools.dialog_notification('TMDb', 'Nessuna puntata in arrivo per le tue serie' if da_trakt else
+                                          'Nessuna puntata in arrivo per le serie della libreria')
     return prossime
 
 
@@ -1097,11 +1590,11 @@ def calendario_libreria(item):
     return [v for v in (_voce_puntata(item, d, r, p) for d, r, p in _prossime_puntate() if d == item.giorno) if v]
 
 
-# Liste di Trakt, solo con l'accesso fatto: i dati arrivano da core/trakt_tools.py, titoli e immagini da TMDB
+# Liste di Trakt: i dati arrivano da core/trakt_tools.py, titoli e immagini da TMDB
 
 def _voce_trakt(item, voce):
-    # un film, o un episodio con il nome della serie davanti: al click si riproducono per id come nel resto del canale
-    tipo = 'tv' if voce['episode'] else 'movie'
+    # un film, una serie, o un episodio con il nome della serie davanti: al click come nel resto del canale
+    tipo = voce.get('tipo') or ('tv' if voce['episode'] else 'movie')
     percorso = '%s/%s' % (tipo, voce['tmdb'])
     r = tmdb.Tmdb.get_json(_tmdb(percorso)) or {}
     if not r.get('overview'):
@@ -1112,10 +1605,16 @@ def _voce_trakt(item, voce):
     el = _elemento(r, tipo, item, latini)
     if not el:
         return None
-    el.lista_trakt = True
+    if not voce.get('pubblica'):
+        el.lista_trakt = True
     if voce.get('pausa'):
         el.trakt_pausa = voce['pausa']
-    if tipo == 'movie':
+    if voce.get('date'):
+        # calendario: la serie, con il numero e il giorno dell'episodio in uscita
+        el.title = support.typo(el.contentSerieName, 'bold') + support.typo('%dx%02d %s/%s' % (
+            voce['season'], voce['episode'], voce['date'][8:10], voce['date'][5:7]), '_ [] color std')
+        return el
+    if tipo == 'movie' or not voce.get('episode'):
         return el
     s, e, nome = voce['season'], voce['episode'], el.contentSerieName
     dati = tmdb.Tmdb.get_json(_tmdb('%s/season/%d/episode/%d' % (percorso, s, e))) or {}
@@ -1162,6 +1661,112 @@ def trakt_prossimi(item):
     if altre:
         itemlist.append(_successivo(item, pagina + 1, 'tvshow'))
     return itemlist
+
+
+def trakt_elenco(item):
+    # item.args = trakt/<elenco>/<movie o tv>
+    from core import trakt_tools
+    _, nome, tipo = item.args.split('/')
+    pagina = int(item.page or 1)
+    pubblica = nome in trakt_tools.PUBLIC_LISTS
+    if not pubblica and not trakt_tools.is_logged_in():
+        return []
+    trovati = trakt_tools.title_list(nome, 'movies' if tipo == 'movie' else 'shows', pagina)
+    if trovati is None:
+        platformtools.dialog_notification('Trakt', 'Elenco non disponibile, riprova più tardi')
+        return []
+    ids, altre = trovati
+    itemlist = _voci_trakt(item, [{'tipo': tipo, 'tmdb': i, 'pubblica': pubblica} for i in ids])
+    if altre:
+        itemlist.append(_successivo(item, pagina + 1, 'movie' if tipo == 'movie' else 'tvshow'))
+    return itemlist
+
+
+def trakt_calendario(item):
+    from core import trakt_tools
+    if not trakt_tools.is_logged_in():
+        return []
+    uscite = trakt_tools.my_calendar()
+    if uscite is None:
+        platformtools.dialog_notification('Trakt', 'Calendario non disponibile, riprova più tardi')
+        return []
+    return _voci_trakt(item, [dict(uscita, tipo='tv') for uscita in uscite])
+
+
+def trakt_settimana(item):
+    # come "In onda questa settimana" di TMDb Helper: il calendario delle tue serie per 7 giorni
+    from core import trakt_tools
+    if not trakt_tools.is_logged_in():
+        return []
+    uscite = trakt_tools.my_calendar(days=7)
+    if uscite is None:
+        platformtools.dialog_notification('Trakt', 'Calendario non disponibile, riprova più tardi')
+        return []
+    return _voci_trakt(item, [dict(uscita, tipo='tv') for uscita in uscite])
+
+
+def trakt_prossime_uscite(item):
+    # come "Your Episodes Airing Next" di TMDb Helper: per ogni serie vista su Trakt la prossima puntata in arrivo,
+    # in ordine di data
+    from core import trakt_tools
+    if not trakt_tools.is_logged_in():
+        return []
+    trovati = trakt_tools.title_list('recenti', 'shows', 1, intero=True)
+    if trovati is None:
+        platformtools.dialog_notification('Trakt', 'Elenco non disponibile, riprova più tardi')
+        return []
+    ids = [str(i) for i in trovati[0]][:80]           # le serie viste piu di recente
+    return [v for v in (_voce_puntata(item, d, r, p) for d, r, p in _prossime_puntate(ids)) if v]
+
+
+CALENDARI_TRAKT = {'premiere': '/calendars/my/shows/premieres', 'nuove': '/calendars/my/shows/new',
+                   'tutte': '/calendars/all/shows'}
+MAX_CALENDARIO = 100
+
+
+def trakt_cal(item):
+    # Calendari di Trakt come in TMDb Helper. "Tutte le serie" e un elenco enorme: prima si sceglie il giorno
+    from core import trakt_tools
+    if not trakt_tools.is_logged_in():
+        return []
+    nome = item.args.split('/')[1]
+    if nome == 'tutte' and not item.giorno:
+        itemlist = []
+        nomi = ('lun', 'mar', 'mer', 'gio', 'ven', 'sab', 'dom')
+        for n in range(14):
+            d = datetime.now() + timedelta(days=n)
+            etichetta = 'Oggi' if n == 0 else 'Domani' if n == 1 else '%s %s/%s' % (nomi[d.weekday()], d.strftime('%d'), d.strftime('%m'))
+            itemlist.append(Item(channel=item.channel, title=support.typo(etichetta, 'bold'), action='peliculas',
+                                 args=item.args, giorno=d.strftime('%Y-%m-%d'), page=1,
+                                 thumbnail=support.thumb('update'), folder=True))
+        return itemlist
+    if nome == 'tutte':
+        uscite = trakt_tools.my_calendar(CALENDARI_TRAKT[nome], day=item.giorno)
+    else:
+        uscite = trakt_tools.my_calendar(CALENDARI_TRAKT[nome], days=30)
+    if uscite is None:
+        platformtools.dialog_notification('Trakt', 'Calendario non disponibile, riprova più tardi')
+        return []
+    if not uscite:
+        platformtools.dialog_notification('Trakt', 'Nessuna uscita in calendario')
+    return _voci_trakt(item, [dict(uscita, tipo='tv') for uscita in uscite[:MAX_CALENDARIO]])
+
+
+def trakt_basato(item):
+    # come "Basato su..." di TMDb Helper: i consigliati di TMDB per uno a caso tra gli ultimi 5 titoli visti su
+    # Trakt (o tra i 5 piu visti). Le pagine successive restano sullo stesso titolo
+    import random
+    from core import trakt_tools
+    if not trakt_tools.is_logged_in():
+        return []
+    _, nome, tipo = item.args.split('/')
+    trovati = trakt_tools.title_list(nome, 'movies' if tipo == 'movie' else 'shows', 1)
+    if not trovati or not trovati[0]:
+        platformtools.dialog_notification('Trakt', 'Nessun titolo visto da cui partire')
+        return []
+    scelto = random.choice(trovati[0][:5])
+    logger.info('tmdb: consigliati basati sul titolo TMDB %s %s' % (tipo, scelto))
+    return peliculas(item.clone(args='%s/%s/recommendations' % (tipo, scelto), page=1))
 
 
 def _non_visto(voce):
@@ -1361,7 +1966,8 @@ def collezioni(item):
         poster = (IMG + 'w500' + r['poster_path']) if r.get('poster_path') else support.thumb('movie')
         fanart = (IMG + 'original' + r['backdrop_path']) if r.get('backdrop_path') else ''
         itemlist.append(Item(channel=item.channel, action='peliculas', args='scheda_collezione', contentType='movie', title=support.typo(r['name'], 'bold'),
-                             collezione=str(id_c), thumbnail=poster if COPERTINE else support.thumb('movie'), fanart=fanart,
+                             collezione=str(id_c), nome_lista=r['name'], thumbnail=poster if COPERTINE else support.thumb('movie'), fanart=fanart,
+                             context=[{'title': 'Aggiungi alla videoteca', 'action': 'aggiungi_lista', 'channel': item.channel}],
                              plot=r.get('overview') or '', folder=True))
     if altre:
         itemlist.append(_successivo(item, pagina + 1))
@@ -1385,7 +1991,8 @@ def cerca_collezioni(item):
         poster = (IMG + 'w500' + r['poster_path']) if r.get('poster_path') else support.thumb('movie')
         fanart = (IMG + 'original' + r['backdrop_path']) if r.get('backdrop_path') else ''
         itemlist.append(Item(channel=item.channel, action='peliculas', args='scheda_collezione', contentType='movie', title=support.typo(r['name'], 'bold'),
-                             collezione=str(r['id']), thumbnail=poster if COPERTINE else support.thumb('movie'), fanart=fanart,
+                             collezione=str(r['id']), nome_lista=r['name'], thumbnail=poster if COPERTINE else support.thumb('movie'), fanart=fanart,
+                             context=[{'title': 'Aggiungi alla videoteca', 'action': 'aggiungi_lista', 'channel': item.channel}],
                              plot=r.get('overview') or '', folder=True))
     if not itemlist:
         platformtools.dialog_notification('TMDb', 'Nessuna collezione trovata')
@@ -1889,18 +2496,7 @@ def _server_validi(server):
     return validi
 
 
-# UpNext: avviso e passaggio automatico all'episodio successivo
-
-def _episodio_upnext(item, nome, stagione, episodio, dati):
-    # descrizione di un episodio nel formato che UpNext si aspetta
-    still = (IMG + 'original' + dati['still_path']) if dati.get('still_path') else item.thumbnail
-    return {'type': 'episode', 'episodeid': -1, 'tvshowid': -1, 'showtitle': nome,
-            'season': stagione, 'episode': episodio,
-            'title': dati.get('name') or 'Episodio %d' % episodio, 'plot': dati.get('overview') or '',
-            'firstaired': dati.get('air_date') or '', 'runtime': int(dati.get('runtime') or 0) * 60,
-            'rating': round(dati.get('vote_average') or 0, 1), 'playcount': 0,
-            'art': {'thumb': still, 'tvshow.fanart': item.fanart or '', 'tvshow.poster': item.thumbnail or ''}}
-
+# Episodio successivo, per la finestra di S4Me a fine episodio (platformcode/next_episode.py)
 
 def _prossimo_episodio(otmdb, stagione, episodio):
     # episodio successivo gia uscito: stesso blocco di stagione, altrimenti primo della stagione dopo
@@ -1919,48 +2515,27 @@ def _prossimo_episodio(otmdb, stagione, episodio):
     return corrente, None, None
 
 
-def _invia_upnext(item):
-    # attende che la riproduzione sia partita e manda a UpNext episodio corrente e successivo.
-    # Il segnale va dopo l'avvio del video: se arrivasse prima, gli eventi del player lo cancellerebbero.
-    import xbmc
-    try:
-        if not xbmc.getCondVisibility('System.AddonIsEnabled(service.upnext)'):
-            return
-        id_serie = item.infoLabels.get('tmdb_id') or item.tmdb
-        nome = item.contentSerieName or item.fulltitle
-        stagione, episodio = int(item.season), int(item.episode)
-        otmdb = tmdb.Tmdb(id_Tmdb=id_serie, search_type='tv')
-        corrente, ns, prossimo = _prossimo_episodio(otmdb, stagione, episodio)
-        if not prossimo:
-            logger.info('tmdb: upnext, nessun episodio successivo')
-            return
-        successivo = item.clone(season=ns, episode=prossimo['episode_number'], contentSeason=ns,
-                                contentEpisodeNumber=prossimo['episode_number'], action='findvideos',
-                                contentType='episode', url='', no_return=False, da_upnext=True,
-                                plot=prossimo.get('overview') or item.plot,
-                                title=support.typo('%dx%02d: %s' % (ns, prossimo['episode_number'], prossimo.get('name') or ''), 'bold'))
-        dati = {'current_video': _episodio_upnext(item, nome, stagione, episodio, corrente),
-                'next_video': _episodio_upnext(item, nome, ns, prossimo['episode_number'], prossimo),
-                'play_url': 'plugin://plugin.video.s4me/?' + successivo.tourl()}
-        # ogni richiesta ha un suo contrassegno: se ne parte un'altra, questa attesa finisce (altrimenti il segnale di una
-        # serie arriverebbe mentre si guarda un'altra serie)
-        import xbmcgui
-        from platformcode import upnext
-        contrassegno = '%s-%s-%s' % (id_serie, stagione, episodio) + str(time.time())
-        xbmcgui.Window(10000).setProperty(upnext.PROPRIETA, contrassegno)
-        # come negli altri canali il segnale si ripete (all'avvio, dopo 20 e 40 secondi e dopo ogni salto nel video):
-        # UpNext dopo un salto rifa' la sua ricerca dell'episodio successivo e, con l'integrazione di TMDb Helper
-        # attiva, i suoi dati sostituirebbero i nostri e il prossimo episodio partirebbe da un lettore di TMDb Helper
-        upnext.manda(dati, nome, stagione, episodio, contrassegno, 'tmdb', '%dx%02d' % (ns, prossimo['episode_number']))
-    except Exception:
-        import traceback
-        logger.error('tmdb: upnext non riuscito\n%s' % traceback.format_exc())
-
-
-def _avvia_upnext(item):
-    import threading
-    if item.season and item.episode:
-        threading.Thread(target=_invia_upnext, args=[item.clone()]).start()
+def episodio_successivo(item):
+    # chiamata da next_episode.py quando parte un episodio: l'episodio da avviare dopo, None se non e ancora uscito
+    nome = item.contentSerieName or item.fulltitle
+    otmdb = tmdb.Tmdb(id_Tmdb=item.infoLabels.get('tmdb_id') or item.tmdb, search_type='tv')
+    _, stagione, dati = _prossimo_episodio(otmdb, int(item.season), int(item.episode))
+    if not dati:
+        return None
+    numero, titolo = dati['episode_number'], dati.get('name') or ''
+    info = dict((k, v) for k, v in item.infoLabels.items()
+                if k not in ('title', 'plot', 'premiered', 'aired', 'rating', 'duration', 'playcount', 'overlay'))
+    info.update(season=stagione, episode=numero, mediatype='episode', title=titolo or 'Episodio %d' % numero,
+                plot=dati.get('overview') or '')
+    for chiave, valore in (('premiered', dati.get('air_date')), ('duration', int(dati.get('runtime') or 0) * 60),
+                           ('rating', round(dati.get('vote_average') or 0, 1))):
+        if valore:
+            info[chiave] = valore
+    return item.clone(season=stagione, episode=numero, contentSeason=stagione, contentEpisodeNumber=numero,
+                      action='findvideos', contentType='episode', contentSerieName=nome, url='', no_return=False,
+                      auto_next=True, plot=dati.get('overview') or item.plot, infoLabels=info,
+                      immagine_episodio=(IMG + 'original' + dati['still_path']) if dati.get('still_path') else '',
+                      title=support.typo('%dx%02d: %s' % (stagione, numero, titolo), 'bold'))
 
 
 def _prossimamente(item):
@@ -2079,19 +2654,12 @@ def _voce_download(item, server):
 
 def findvideos(item):
     inizio = time.time()
-    if item.da_upnext:
-        # richiesta arrivata dalla playlist di UpNext: Kodi si aspetta che il plugin risolva l'indirizzo,
-        # altrimenti a fine avvio mostra 'riproduzione fallita'. Si risolve con il video finto (come fa la libreria)
-        try:
-            platformtools.fakeVideo()
-        except Exception:
-            logger.error('tmdb: fakeVideo non riuscito')
     if _prossimamente(item):
         return []
-    if not item.da_upnext and not item.salta_scelta and not item.per_download and _al_click(item):
+    if not item.auto_next and not item.salta_scelta and not item.per_download and _al_click(item):
         return []
-    if not item.per_download:
-        _avvia_upnext(item)
+    from platformcode import next_episode
+    next_episode.registra(item)
     server = _diretti(item)
     # anime: scheda trovata per id (modulo tmdb_anime, lista vuota per gli altri titoli), poi stesso controllo dei server.
     # Si aggiungono dopo i player diretti, che sono in elenco anche quando non hanno il titolo.
@@ -2113,7 +2681,7 @@ def findvideos(item):
             _cerca_altrove(item)
         else:
             platformtools.dialog_notification('TMDb', 'Non disponibile: prova "Cerca negli altri canali" dal menu contestuale')
-    elif len(server) == 1 and not config.get_setting('autoplay') and not item.da_upnext and not item.per_download:
+    elif len(server) == 1 and not config.get_setting('autoplay') and not item.auto_next and not item.per_download:
         # autoplay spento e un solo server: S4Me lo avvia senza mostrare la finestra, quindi si dice da dove parte
         voce = server[0]
         testo = voce.serverName
@@ -2122,7 +2690,7 @@ def findvideos(item):
         if voce.extraInfo:
             testo += ' [%s]' % voce.extraInfo
         platformtools.dialog_notification('TMDb', 'Server: %s' % testo, sound=False)
-    if not server or item.da_upnext or item.per_download:
+    if not server or item.auto_next or item.per_download:
         # per_download: il gestore dei download chiede solo i server, senza finestre ne altre voci
         return server
     # come gli altri canali, nell'elenco c'e anche la voce "Aggiungi alla videoteca" (solo per i film)

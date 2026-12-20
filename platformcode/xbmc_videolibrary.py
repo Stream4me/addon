@@ -5,7 +5,7 @@
 # from future import standard_library
 # standard_library.install_aliases()
 #from builtins import str
-import sys, os, threading, time, re, math, xbmc, xbmcgui
+import sys, os, threading, time, re, math, traceback, xbmc, xbmcgui
 PY3 = False
 if sys.version_info[0] >= 3: PY3 = True; unicode = str; unichr = chr; long = int
 
@@ -70,22 +70,29 @@ def mark_auto_as_watched(item):
         marked = False
         sync = False
         next_episode = None
+        search_next = None      # ricerca dell'episodio successivo per i video fuori dalla videoteca
         mark_time = 0
         mark_hits = 0
         mark_from = 0
         last_read = None
+        durata_scritta = False
+        from platformcode import skip_intro
+        salto = skip_intro.crea(item) if partito else None
 
         percentage = float(config.get_setting("watched_setting")) / 100
         time_from_end = config.get_setting('next_ep_seconds')
 
         if item.contentType != 'movie' and 0 < config.get_setting('next_ep') < 3:
-            next_dialogs = ['NextDialog.xml', 'NextDialogExtended.xml', 'NextDialogCompact.xml']
             next_ep_type = config.get_setting('next_ep_type')
-            ND = next_dialogs[next_ep_type]
-            try:
-                next_episode = next_ep(item)
-            except:
-                next_episode = False
+            if item.strm_path:
+                try:
+                    next_episode = next_ep(item)
+                except:
+                    next_episode = False
+            elif partito and config.get_setting('next_ep_where') == 1:
+                # fuori dalla videoteca solo se l'utente sceglie "Videoteca e canali"
+                from platformcode import next_episode as outside_library
+                search_next = outside_library.Ricerca(item)
             logger.debug(next_episode)
 
         while not xbmc.Monitor().abortRequested():
@@ -94,6 +101,9 @@ def mark_auto_as_watched(item):
             except: pass
             try: total_time = xbmc.Player().getTotalTime() if in_riproduzione() else total_time
             except: pass
+
+            if search_next and search_next.episodio and not next_episode:
+                next_episode = search_next.episodio
 
             mark_time = total_time * percentage
             difference = total_time - actual_time
@@ -104,36 +114,77 @@ def mark_auto_as_watched(item):
             now = time.time()
             steady = last_read and abs(total_time - last_read[2]) <= 2 and -1 <= actual_time - last_read[1] <= now - last_read[0] + 3
             last_read = (now, actual_time, total_time)
+            if salto and steady and in_riproduzione():
+                salto.passo(actual_time, total_time)
+            if steady and total_time > 60 and not durata_scritta and item.contentType != 'movie':
+                # serve a controllare la numerazione: una puntata lunga il doppio non e la stessa divisa in due
+                durata_scritta = True
+                logger.info('ANIME-TEST %s episodio sito %s, TMDB %sx%s: durata reale del video %d minuti e %d secondi' % (
+                    item.channel, item.number or '?', item.contentSeason, item.contentEpisodeNumber,
+                    int(total_time) // 60, int(total_time) % 60))
+                if item.anime_doppia:
+                    from channels import tmdb_anime
+                    tmdb_anime.controlla_durata(item, int(total_time))
             if steady and mark_time and total_time > actual_time > mark_time:
                 mark_hits += 1
                 mark_from = mark_from or now
             else:
                 mark_hits = mark_from = 0
             if mark_hits > 2 and now - mark_from >= 1 and not marked:
-                logger.info("Marked as Watched")
+                logger.info("Marked as Watched: posizione %d secondi su %d, soglia %d%%" % (actual_time, total_time, round(percentage * 100)))
                 item.playcount = 1
                 marked = True
                 item.played_time = 0
                 platformtools.set_played_time(item)
+                ripresa_su_kodi(item, 0, total_time)
                 if item.options['strm'] : sync = True
                 from specials import videolibrary
                 videolibrary.mark_content_as_watched2(item)
-                if not next_episode:
-                    break
+
+            if marked and not next_episode and not (search_next and (search_next.in_corso or search_next.episodio)):
+                break
 
             # check for next Episode
-            if next_episode and sync and time_from_end >= difference:
-                nextdialog = NextDialog(ND, config.get_runtime_path())
+            if next_episode and marked and (sync or search_next) and time_from_end >= difference:
+                if search_next:
+                    global INFO
+                    INFO = outside_library.dati_finestra(next_episode)
+                # "Ancora qui?": dopo tanti episodi partiti da soli si chiede se continuare; senza risposta ci si ferma
+                fila = _di_fila(item)
+                limite = config.get_setting('next_ep_still') or 0
+                global ANCORA_QUI
+                ANCORA_QUI = bool(limite) and fila + 1 >= limite
+                nextdialog = finestra_successivo(next_ep_type, ANCORA_QUI)
+                countdown = max(difference, 1)
                 while in_riproduzione() and not nextdialog.is_exit():
+                    nextdialog.countdown(countdown)
                     xbmc.sleep(100)
+                if ANCORA_QUI and not nextdialog.is_exit():
+                    nextdialog.set_continue_watching(False)
                 if nextdialog.continuewatching:
                     next_episode.next_ep = True
-                    xbmc.Player().stop()
-                nextdialog.close()
+                    # si conta solo se e partito da solo: un tasto premuto vuol dire che l'utente c'e
+                    _di_fila(next_episode, 0 if nextdialog.is_exit() else fila + 1)
+                    # stop senza attesa: xbmc.Player().stop() aspetta che Kodi chiuda il video tenendo fermo tutto il
+                    # Python, mentre Kodi chiede ancora il video al proxy locale (StreamingCommunityWS): 40 secondi di
+                    # blocco dopo "Guarda ora". La fine del video si aspetta piu' sotto con xbmc.sleep
+                    xbmc.executebuiltin('PlayerControl(Stop)')
+                else:
+                    _di_fila(None)
+                if not nextdialog.is_exit():
+                    # con un tasto la finestra si e' gia' chiusa da sola (onClick, onAction)
+                    nextdialog.close()
                 break
 
             xbmc.sleep(400)
 
+
+        if salto and salto.finestra:
+            # stop con il pulsante a schermo: si chiude solo dopo che Kodi ha finito di fermare il video
+            limite_chiusura = time.time() + 30
+            while not in_riproduzione() and not chiusura.finita and time.time() < limite_chiusura:
+                xbmc.sleep(100)
+            salto.chiudi()
 
         # Silent sync with Trakt
         if sync and config.get_setting("trakt_sync"): sync_trakt_kodi()
@@ -151,6 +202,15 @@ def mark_auto_as_watched(item):
             # un video non partito, o fermato nei primi secondi, non deve cancellare il punto gia salvato
             if actual_time > 5:
                 platformtools.set_played_time(item.clone(played_time=actual_time))
+            if not marked:
+                ripresa_su_kodi(item, actual_time, total_time)
+            elif config.get_setting('trakt_sync') and not (next_episode and next_episode.next_ep):
+                try:
+                    # voto a fine visione (impostazione di Trakt), se non parte un altro episodio
+                    from core import trakt_extra
+                    trakt_extra.prompt_for_item(item)
+                except Exception:
+                    logger.error(traceback.format_exc())
             item.disableAutoplay=True
             platformtools.serverWindow(item, itemlist)
 
@@ -175,6 +235,9 @@ def sync_trakt_addon(path_folder):
        Updates the values of episodes seen if
     """
     logger.debug()
+    if not script_trakt_attivo():
+        visti_videoteca_da_s4me(path_folder)
+        return
     # if the addon exists we do the search
     if xbmc.getCondVisibility('System.HasAddon("script.trakt")'):
         # we import dependencies
@@ -292,8 +355,350 @@ def sync_trakt_addon(path_folder):
                 logger.error(traceback.format_exc())
 
 
+def script_trakt_attivo():
+    # con script.trakt attivo la sincronizzazione dei visti la fa lui; senza, S4Me usa il suo collegamento a Trakt
+    return xbmc.getCondVisibility('System.AddonIsEnabled(script.trakt)')
+
+
+def _visti_trakt_s4me():
+    # (serie, film) visti su Trakt dal collegamento di S4Me: {tmdb: {stagione: [episodi]}} e [tmdb]. None senza login
+    from core import trakt_tools
+    if not trakt_tools.is_logged_in():
+        return None
+    return trakt_tools.get_trakt_watched('tmdb', 'shows') or {}, set(trakt_tools.get_trakt_watched('tmdb', 'movies') or [])
+
+
+def visti_videoteca_da_s4me(path_folder):
+    # come sync_trakt_addon con script.trakt: segna in tvshow.nfo gli episodi visti su Trakt, poi stagioni e serie
+    # complete. Si aggiungono solo visti: quello segnato a mano in S4Me non si toglie
+    visti = _visti_trakt_s4me()
+    if not visti:
+        return
+    from core import videolibrarytools
+    tvshow_file = filetools.join(path_folder, "tvshow.nfo")
+    head_nfo, serie = videolibrarytools.read_nfo(tvshow_file)
+    if not serie:
+        return
+    stagioni = visti[0].get(str(serie.infoLabels.get('tmdb_id') or ''))
+    if not stagioni:
+        return
+    conteggi = serie.library_playcounts
+    cambiati = 0
+    for chiave in [k for k in conteggi if re.match(r'^\d+x\d+$', k)]:
+        stagione, episodio = chiave.split('x')
+        if not conteggi[chiave] and str(int(episodio)) in stagioni.get(str(int(stagione)), []):
+            conteggi[chiave] = 1
+            cambiati += 1
+    if not cambiati:
+        return
+    episodi = [k for k in conteggi if re.match(r'^\d+x\d+$', k)]
+    chiavi_stagioni = [k for k in conteggi if k.startswith('season ')]
+    for chiave in chiavi_stagioni:
+        della_stagione = [k for k in episodi if k.startswith('%sx' % chiave[len('season '):])]
+        if della_stagione and all(conteggi[k] > 0 for k in della_stagione):
+            conteggi[chiave] = 1
+    if chiavi_stagioni and all(conteggi[k] > 0 for k in chiavi_stagioni):
+        conteggi[serie.title] = 1
+    filetools.write(tvshow_file, head_nfo + serie.tojson())
+    logger.info('Trakt: %d episodi segnati visti nella videoteca di S4Me (%s)' % (cambiati, serie.title))
+
+
+def visto_film_da_s4me(path_folder):
+    # come visti_videoteca_da_s4me per un film: se e visto su Trakt si segna visto nel suo .nfo. Torna True se segnato
+    visti = _visti_trakt_s4me()
+    if not visti:
+        return False
+    from core import videolibrarytools
+    for nome in filetools.listdir(path_folder) or []:
+        if not nome.endswith('].nfo'):          # l'altro .nfo (solo il link a TMDB) e' quello per Kodi
+            continue
+        nfo = filetools.join(path_folder, nome)
+        head_nfo, film = videolibrarytools.read_nfo(nfo)
+        if not film or str(film.infoLabels.get('tmdb_id') or '') not in visti[1]:
+            continue
+        conteggi = film.library_playcounts or {}
+        if conteggi and all(conteggi.values()):
+            return False
+        for chiave in conteggi or [nome[:-4]]:
+            conteggi[chiave] = 1
+        film.library_playcounts = conteggi
+        filetools.write(nfo, head_nfo + film.tojson())
+        logger.info('Trakt: film segnato visto nella videoteca di S4Me (%s)' % film.contentTitle)
+        return True
+    return False
+
+
+def visti_dopo_scansione():
+    # dopo un'aggiunta alla videoteca: finita la scansione di Kodi, i visti di Trakt passano subito anche alla
+    # libreria di Kodi (prima arrivavano solo alla fine di un video). Solo senza script.trakt
+    if not config.get_setting('trakt_sync') or script_trakt_attivo() or not config.get_setting('videolibrary_kodi'):
+        return
+    if not _attendi_scansione():
+        return
+    try:
+        visti_kodi_da_s4me()
+    except Exception:
+        logger.error('Trakt: visti non passati alla libreria di Kodi')
+
+
+def _attendi_scansione(avvio=10):
+    # aspetta la fine della scansione della libreria di Kodi, per quanto duri: con una lista grande e lo scraper online
+    # puo durare molti minuti. avvio = mezzi secondi di attesa perche parta. False se Kodi si sta chiudendo
+    monitor = xbmc.Monitor()
+    _attendi_scansione.partita = False
+    for _ in range(avvio):  # la scansione puo partire con un attimo di ritardo
+        if xbmc.getCondVisibility('Library.IsScanningVideo'):
+            break
+        if monitor.waitForAbort(0.5):
+            return False
+    while xbmc.getCondVisibility('Library.IsScanningVideo'):
+        _attendi_scansione.partita = True
+        if monitor.waitForAbort(0.5):
+            return False
+    return not monitor.abortRequested()
+
+
+def _metti_in_cartelle(cartelle, cartella):
+    # un giro di cartelle_kodi: (titoli trovati nella libreria di Kodi, titoli cambiati, una cartella da scansionare)
+    trovati, cambiati, una_cartella = 0, 0, ''
+    for tipo, metodo, chiave, modifica, id_voce in (
+            ('movie', 'VideoLibrary.GetMovies', 'movies', 'VideoLibrary.SetMovieDetails', 'movieid'),
+            ('tvshow', 'VideoLibrary.GetTVShows', 'tvshows', 'VideoLibrary.SetTVShowDetails', 'tvshowid')):
+        if not any(k[0] == tipo for k in cartelle):
+            continue
+        risposta = get_data({"jsonrpc": "2.0", "method": metodo, "id": 1,
+                             "params": {"properties": ["uniqueid", "file", "tag"] + (["set"] if tipo == 'movie' else [])}})
+        for voce in (risposta.get('result') or {}).get(chiave) or []:
+            nomi = cartelle.get((tipo, str((voce.get('uniqueid') or {}).get('tmdb') or '')))
+            percorso = xbmc.translatePath(voce.get('file') or '').replace('\\', '/').lower()
+            if not nomi or not percorso.startswith(cartella):
+                continue
+            trovati += 1
+            una_cartella = una_cartella or (voce.get('file') or '').rsplit('/', 1)[0] + '/'
+            if tipo == 'movie':
+                saga = sorted(nomi)[0]
+                if voce.get('set') != saga:
+                    get_data({"jsonrpc": "2.0", "method": modifica, "id": 1, "params": {id_voce: voce[id_voce], "set": saga}})
+                    cambiati += 1
+            else:
+                tag = voce.get('tag') or []
+                nuovi = [n for n in sorted(nomi) if n not in tag]
+                if nuovi:
+                    get_data({"jsonrpc": "2.0", "method": modifica, "id": 1, "params": {id_voce: voce[id_voce], "tag": tag + nuovi}})
+                    cambiati += 1
+    return trovati, cambiati, una_cartella
+
+
+def _chiedi_raggruppa_saghe():
+    # con "Raggruppa film in saghe" spento Kodi mostra in Film i titoli della lista sparsi: si chiede se accenderlo
+    risposta = get_data({"jsonrpc": "2.0", "method": "Settings.GetSettingValue", "id": 1,
+                         "params": {"setting": "videolibrary.groupmoviesets"}})
+    if (risposta.get('result') or {}).get('value') is not False:
+        return
+    if platformtools.dialog_yesno('Videoteca', 'In Kodi "Raggruppa film in saghe" è spento: i film della lista '
+                                  'compariranno sparsi in Film invece che nella loro cartella.\nAccenderlo?'):
+        get_data({"jsonrpc": "2.0", "method": "Settings.SetSettingValue", "id": 1,
+                  "params": {"setting": "videolibrary.groupmoviesets", "value": True}})
+
+
+def cartelle_kodi(cartelle, arte=None):
+    # liste messe in videoteca: in Kodi diventano una cartella. I film vanno nella saga col nome della lista (in Film,
+    # con "Raggruppa film in saghe" attivo, la saga e una cartella come le saghe di TMDB; un film sta in una sola saga,
+    # quindi lascia quella di TMDB). Le serie, che in Kodi non hanno saghe, ricevono il tag (Serie TV > Tag).
+    # cartelle = {(tipo, tmdb_id): {nomi}}; arte = {nome della saga: {'poster', 'fanart', ...}} per la sua copertina
+    if not cartelle or not config.get_setting('videolibrary_kodi'):
+        return 0
+    if any(k[0] == 'movie' for k in cartelle):
+        _chiedi_raggruppa_saghe()
+    if not _attendi_scansione():
+        return 0
+    cartella = filetools.join(config.get_videolibrary_path(), '').replace('\\', '/').lower()
+    cambiati = 0
+    una_cartella = ''
+    for _ in range(4):
+        trovati, cambiati_ora, una = _metti_in_cartelle(cartelle, cartella)
+        cambiati += cambiati_ora
+        una_cartella = una_cartella or una
+        mancanti = len(cartelle) - trovati
+        if mancanti <= 0:
+            break
+        # titoli non ancora nella libreria di Kodi (la scansione li sta ancora aggiungendo): si riprova dopo la fine
+        # della prossima scansione, se ne parte una entro un minuto
+        logger.info('Videoteca: %d titoli della lista non ancora nella libreria di Kodi' % mancanti)
+        if not _attendi_scansione(120) or not _attendi_scansione.partita:
+            break
+    if arte:
+        risposta = get_data({"jsonrpc": "2.0", "method": "VideoLibrary.GetMovieSets", "id": 1, "params": {}})
+        for saga in (risposta.get('result') or {}).get('sets') or []:
+            if arte.get(saga.get('label')):
+                get_data({"jsonrpc": "2.0", "method": "VideoLibrary.SetMovieSetDetails", "id": 1,
+                          "params": {"setid": saga['setid'], "art": arte[saga['label']]}})
+    if (cambiati or arte) and una_cartella:
+        # la Home di Kodi non vede i cambi di saga e copertina (mostrava ancora le saghe di TMDB, ormai vuote): si
+        # aggiorna alla fine di una scansione, quindi se ne fa una di una sola cartella
+        get_data({"jsonrpc": "2.0", "method": "VideoLibrary.Scan", "id": 1, "params": {"directory": una_cartella, "showdialogs": False}})
+    logger.info('Videoteca: %d titoli messi nelle cartelle %s di Kodi' % (cambiati, sorted(set(n for v in cartelle.values() for n in v))))
+    return cambiati
+
+
+def rimuovi_cartella(dbtype, dbid, nome):
+    # "Elimina lista" (videolibrary.delete_list) su una saga (Film) o un tag (Serie TV) della libreria di Kodi: toglie dalla libreria
+    # e dalla videoteca di S4Me i titoli della videoteca in quella cartella. Quelli di altre fonti restano
+    cartella = filetools.join(config.get_videolibrary_path(), '').replace('\\', '/').lower()
+    voci = []
+    if dbtype == 'set' and str(dbid).isdigit():
+        risposta = get_data({"jsonrpc": "2.0", "method": "VideoLibrary.GetMovieSetDetails", "id": 1,
+                             "params": {"setid": int(dbid), "movies": {"properties": ["file", "title"]}}})
+        for film in ((risposta.get('result') or {}).get('setdetails') or {}).get('movies') or []:
+            voci.append(('movie', film['movieid'], film.get('file') or ''))
+    elif dbtype == 'tag' and nome:
+        risposta = get_data({"jsonrpc": "2.0", "method": "VideoLibrary.GetTVShows", "id": 1,
+                             "params": {"properties": ["file", "title"],
+                                        "filter": {"field": "tag", "operator": "is", "value": nome}}})
+        for serie in (risposta.get('result') or {}).get('tvshows') or []:
+            voci.append(('tvshow', serie['tvshowid'], serie.get('file') or ''))
+    nostre = [v for v in voci if xbmc.translatePath(v[2]).replace('\\', '/').lower().startswith(cartella)]
+    if not nostre:
+        platformtools.dialog_ok(config.get_localized_string(707540), config.get_localized_string(707543) % nome)
+        return 0
+    altri = len(voci) - len(nostre)
+    testo = config.get_localized_string(707541) % (len(nostre), nome)
+    if altri:
+        testo += '\n' + config.get_localized_string(707542) % altri
+    if not platformtools.dialog_yesno(config.get_localized_string(707540), testo):
+        return 0
+    tolti = 0
+    for tipo, voce_id, file in nostre:
+        percorso = xbmc.translatePath(file)
+        if tipo == 'movie':
+            percorso = filetools.dirname(percorso)
+            get_data({"jsonrpc": "2.0", "method": "VideoLibrary.RemoveMovie", "id": 1, "params": {"movieid": voce_id}})
+        else:
+            get_data({"jsonrpc": "2.0", "method": "VideoLibrary.RemoveTVShow", "id": 1, "params": {"tvshowid": voce_id}})
+        # solo cartelle dentro la videoteca di S4Me, mai la videoteca intera
+        if percorso.replace('\\', '/').lower().rstrip('/') + '/' != cartella and filetools.isdir(percorso):
+            filetools.rmdirtree(percorso)
+        tolti += 1
+    logger.info('Videoteca: lista %s tolta, %d titoli' % (nome, tolti))
+    platformtools.dialog_notification(config.get_localized_string(707540), config.get_localized_string(707544) % (tolti, nome))
+    platformtools.itemlist_refresh()
+    return tolti
+
+
+def visti_kodi_da_s4me():
+    # come la sincronizzazione di script.trakt per la libreria di Kodi, solo per film ed episodi della videoteca di
+    # S4Me: quelli visti su Trakt diventano visti in Kodi. Si aggiungono solo visti, non se ne tolgono
+    visti = _visti_trakt_s4me()
+    if not visti:
+        return 0
+    serie_viste, film_visti = visti
+    cartella = filetools.join(config.get_videolibrary_path(), '').replace('\\', '/').lower()
+
+    def della_videoteca(percorso):
+        percorso = xbmc.translatePath(percorso or '').replace('\\', '/').lower()
+        return bool(cartella) and percorso.startswith(cartella)
+
+    cambiati = 0
+    risposta = get_data({"jsonrpc": "2.0", "method": "VideoLibrary.GetTVShows", "id": 1,
+                         "params": {"properties": ["uniqueid", "file"]}})
+    serie_kodi = {}
+    for serie in (risposta.get('result') or {}).get('tvshows') or []:
+        tmdb = str((serie.get('uniqueid') or {}).get('tmdb') or '')
+        if tmdb in serie_viste and della_videoteca(serie.get('file')):
+            serie_kodi[serie['tvshowid']] = serie_viste[tmdb]
+    for tvshowid, stagioni in serie_kodi.items():
+        risposta = get_data({"jsonrpc": "2.0", "method": "VideoLibrary.GetEpisodes", "id": 1,
+                             "params": {"tvshowid": tvshowid, "properties": ["season", "episode", "playcount"]}})
+        for episodio in (risposta.get('result') or {}).get('episodes') or []:
+            if not episodio.get('playcount') and str(episodio.get('episode')) in stagioni.get(str(episodio.get('season')), []):
+                get_data({"jsonrpc": "2.0", "method": "VideoLibrary.SetEpisodeDetails", "id": 1,
+                          "params": {"episodeid": episodio['episodeid'], "playcount": 1}})
+                cambiati += 1
+    risposta = get_data({"jsonrpc": "2.0", "method": "VideoLibrary.GetMovies", "id": 1,
+                         "params": {"properties": ["uniqueid", "file", "playcount"]}})
+    for film in (risposta.get('result') or {}).get('movies') or []:
+        tmdb = str((film.get('uniqueid') or {}).get('tmdb') or '')
+        if not film.get('playcount') and tmdb in film_visti and della_videoteca(film.get('file')):
+            get_data({"jsonrpc": "2.0", "method": "VideoLibrary.SetMovieDetails", "id": 1,
+                      "params": {"movieid": film['movieid'], "playcount": 1}})
+            cambiati += 1
+    logger.info('Trakt: %d film ed episodi segnati visti nella libreria di Kodi' % cambiati)
+    pause_kodi_da_trakt(della_videoteca)
+    return cambiati
+
+
+def pause_kodi_da_trakt(della_videoteca):
+    # come "Sync playback progress to Kodi" di script.trakt: le pause di Trakt (anche fatte su altri dispositivi)
+    # diventano punti di ripresa nella libreria di Kodi, cosi compaiono in "In corso" nella Home. Solo con "Riprendi la
+    # visione da Trakt" attiva, perche con la voce spenta vale il punto locale. Si aggiungono o aggiornano, non si tolgono
+    from core import trakt_tools
+    if not trakt_tools._resume_on() or not trakt_tools.is_logged_in():
+        return 0
+    voci = trakt_tools._fetch_all('/sync/playback', {}, 100)
+    if not voci:
+        return 0
+    serie_pause = trakt_tools._parse_playback([x for x in voci if x.get('show')], 'shows')
+    film_pause = trakt_tools._parse_playback([x for x in voci if x.get('movie')], 'movies')
+    limite = trakt_tools._watched_ratio() * 100
+    cambiati = 0
+
+    def aggiorna(metodo, chiave, voce, pausa):
+        durata = float(voce.get('runtime') or (voce.get('resume') or {}).get('total') or 0)
+        if voce.get('playcount') or not durata or not 0 < pausa[0] < limite:
+            return 0
+        posizione = round(pausa[0] / 100.0 * durata)
+        if abs(posizione - float((voce.get('resume') or {}).get('position') or 0)) <= 30:
+            return 0
+        get_data({"jsonrpc": "2.0", "method": metodo, "id": 1,
+                  "params": {chiave: voce[chiave], "resume": {"position": float(posizione), "total": durata}}})
+        return 1
+
+    if serie_pause:
+        risposta = get_data({"jsonrpc": "2.0", "method": "VideoLibrary.GetTVShows", "id": 1,
+                             "params": {"properties": ["uniqueid", "file"]}})
+        for serie in (risposta.get('result') or {}).get('tvshows') or []:
+            pause = serie_pause.get(str((serie.get('uniqueid') or {}).get('tmdb') or ''))
+            if not pause or not della_videoteca(serie.get('file')):
+                continue
+            risposta = get_data({"jsonrpc": "2.0", "method": "VideoLibrary.GetEpisodes", "id": 1,
+                                 "params": {"tvshowid": serie['tvshowid'],
+                                            "properties": ["season", "episode", "playcount", "runtime", "resume"]}})
+            for episodio in (risposta.get('result') or {}).get('episodes') or []:
+                pausa = pause.get('%dx%d' % (episodio.get('season', 0), episodio.get('episode', 0)))
+                if pausa:
+                    cambiati += aggiorna('VideoLibrary.SetEpisodeDetails', 'episodeid', episodio, pausa)
+    if film_pause:
+        risposta = get_data({"jsonrpc": "2.0", "method": "VideoLibrary.GetMovies", "id": 1,
+                             "params": {"properties": ["uniqueid", "file", "playcount", "runtime", "resume"]}})
+        for film in (risposta.get('result') or {}).get('movies') or []:
+            pausa = film_pause.get(str((film.get('uniqueid') or {}).get('tmdb') or ''))
+            if pausa and della_videoteca(film.get('file')):
+                cambiati += aggiorna('VideoLibrary.SetMovieDetails', 'movieid', film, pausa)
+    logger.info('Trakt: %d punti di ripresa portati nella libreria di Kodi' % cambiati)
+    return cambiati
+
+
+def visti_da_trakt_senza_script():
+    # all'avvio, senza script.trakt: visti di Trakt in tutta la videoteca di S4Me e nella libreria di Kodi
+    if script_trakt_attivo():
+        return
+    from core import videolibrarytools
+    for nome in filetools.listdir(videolibrarytools.TVSHOWS_PATH) or []:
+        cartella = filetools.join(videolibrarytools.TVSHOWS_PATH, nome)
+        if filetools.isfile(filetools.join(cartella, 'tvshow.nfo')):
+            try:
+                visti_videoteca_da_s4me(cartella)
+            except Exception:
+                logger.error('Trakt: videoteca di S4Me non aggiornata per %s' % nome)
+    visti_kodi_da_s4me()
+
+
 def sync_trakt_kodi(silent=True):
     # So that the synchronization is not silent it is worth with silent = False
+    if not script_trakt_attivo():
+        # senza script.trakt: lo fa S4Me, in un thread per non fermare chi lo chiama (fine video, menu)
+        threading.Thread(target=visti_kodi_da_s4me).start()
+        return
     if xbmc.getCondVisibility('System.HasAddon("script.trakt")'):
         # La notifica compare solo se il flag e attivo e non si sta riproducendo un video
         notificacion = bool(config.get_setting("sync_trakt_notification", "videolibrary"))
@@ -419,6 +824,10 @@ def set_watched_on_addon(data):
     ID = data.get('item', {}).get('id','')
     if not Type or not ID:
         return
+    if 'playcount' not in data:
+        # avviso senza cambio di visto (episodio appena aggiunto dalla scansione, punto di ripresa, dati):
+        # con playcount 0 di base si cancellavano i visti appena copiati da Trakt nella videoteca
+        return
     playcount = data.get('playcount',0)
     for Type in ['movie', 'episode']:
         sql = 'select strFileName, strPath, uniqueid_value from %s_view where (id%s like "%s")' % (Type, Type.capitalize(), ID)
@@ -539,6 +948,208 @@ def mark_content_as_watched_on_addon(path):
         filetools.write(path, head_nfo + item.tojson())
 
     #logger.debug(item)
+
+
+def _voce_kodi(strm_path):
+    # (metodo per cambiarla, chiave, voce) dell'episodio o del film della libreria di Kodi con questo .strm, None se manca
+    nome = filetools.basename(strm_path.replace('\\', '/'))
+    fine = strm_path.replace('\\', '/').strip('/').lower()
+    for cerca, lista, chiave, imposta in (('VideoLibrary.GetEpisodes', 'episodes', 'episodeid', 'VideoLibrary.SetEpisodeDetails'),
+                                          ('VideoLibrary.GetMovies', 'movies', 'movieid', 'VideoLibrary.SetMovieDetails')):
+        dati = get_data({"jsonrpc": "2.0", "method": cerca, "id": 1,
+                         "params": {"properties": ["file", "playcount", "resume"],
+                                    "filter": {"field": "filename", "operator": "is", "value": nome}}})
+        for voce in (dati.get('result') or {}).get(lista) or []:
+            if voce['file'].replace('\\', '/').lower().endswith(fine):
+                return imposta, chiave, voce
+    return None
+
+
+# Icone dei generi della Home di Kodi: la skin le prende dagli add-on resource.images.moviegenreicons.* con il nome del
+# genere, che ci sono solo in inglese ("action.png"). La libreria di S4Me ha i generi di TMDB in italiano: si aggiungono
+# i nomi italiani che puntano alle icone inglesi gia presenti (genere italiano: icone inglesi da provare in ordine)
+GENERI_ICONE = {'azione': ['action'], 'avventura': ['adventure'], 'animazione': ['animation'], 'commedia': ['comedy'],
+                'documentario': ['documentary'], 'dramma': ['drama'], 'famiglia': ['family'], 'storia': ['history'],
+                'musica': ['music'], 'mistero': ['mystery'], 'fantascienza': ['science fiction', 'sci-fi'],
+                'guerra': ['war'], 'biografia': ['biography'], 'action & adventure': ['action', 'adventure'],
+                'sci-fi & fantasy': ['sci-fi', 'science fiction', 'fantasy'], 'war & politics': ['war'],
+                'soap': ['romance'], 'televisione film': ['drama']}
+
+
+def _xbt_con_alias(dati):
+    # Textures.xbt: "XBTF", versione, numero di voci, poi per voce nome (256 byte), loop, numero di frame e i frame
+    # (larghezza, altezza, formato, dimensioni, durata, posizione dei dati nel file). Le voci nuove usano i frame
+    # dell'icona inglese; i dati non cambiano, si spostano solo della lunghezza delle voci aggiunte
+    import struct
+    if dati[:4] != b'XBTF':
+        return None
+    pos, voci = 9, []
+    for i in range(struct.unpack('<I', dati[5:9])[0]):
+        nome = dati[pos:pos + 256].split(b'\0')[0].decode('utf-8')
+        loop, quanti = struct.unpack('<II', dati[pos + 256:pos + 264])
+        pos += 264
+        voci.append((nome, loop, [list(struct.unpack('<IIIQQIQ', dati[pos + 40 * f:pos + 40 * f + 40])) for f in range(quanti)]))
+        pos += 40 * quanti
+    nomi = dict((v[0].lower(), v) for v in voci)
+    nuove = []
+    for it, inglesi in GENERI_ICONE.items():
+        trovata = [nomi[en + '.png'] for en in inglesi if en + '.png' in nomi]
+        if it + '.png' not in nomi and trovata:
+            nuove.append((it + '.png', trovata[0][1], trovata[0][2]))
+    if not nuove:
+        return None
+    voci += nuove
+    sposta = 9 + sum(264 + 40 * len(v[2]) for v in voci) - pos
+    uscita = [dati[:5], struct.pack('<I', len(voci))]
+    for nome, loop, frame in voci:
+        uscita.append(nome.encode('utf-8').ljust(256, b'\0') + struct.pack('<II', loop, len(frame)))
+        for f in frame:
+            uscita.append(struct.pack('<IIIQQIQ', *(f[:6] + [f[6] + sposta])))
+    uscita.append(dati[pos:])
+    return b''.join(uscita), len(nuove)
+
+
+def icone_generi_italiano():
+    # alla chiusura di Kodi, con la libreria di Kodi attiva: una volta sola per add-on (anche dopo un suo aggiornamento,
+    # che rimette i nomi solo inglesi). Con Kodi aperto la skin legge il file com'era all'avvio: cambiarlo mentre lo usa
+    # sposterebbe le icone gia presenti. Le icone nuove si vedono dall'avvio successivo
+    import shutil
+    if not config.get_setting("videolibrary_kodi"):
+        return
+    try:
+        cartella = xbmc.translatePath('special://home/addons')
+        for addon in os.listdir(cartella):
+            if not addon.startswith('resource.images.moviegenreicons.'):
+                continue
+            risorse = os.path.join(cartella, addon, 'resources')
+            xbt = os.path.join(risorse, 'Textures.xbt')
+            if os.path.isfile(xbt):
+                with open(xbt, 'rb') as f:
+                    nuovo = _xbt_con_alias(f.read())
+                if nuovo:
+                    # Kodi tiene il file aperto: non si puo sostituire, si riscrive nello stesso file
+                    with open(xbt, 'r+b') as f:
+                        f.write(nuovo[0])
+                        f.truncate()
+                    logger.info('Icone dei generi: %d nomi italiani aggiunti in %s' % (nuovo[1], addon))
+            elif os.path.isdir(risorse):
+                file = dict((x.lower(), x) for x in os.listdir(risorse))
+                aggiunti = 0
+                for it, inglesi in GENERI_ICONE.items():
+                    trovata = [file[en + '.png'] for en in inglesi if en + '.png' in file]
+                    if it + '.png' not in file and trovata:
+                        shutil.copyfile(os.path.join(risorse, trovata[0]), os.path.join(risorse, it + '.png'))
+                        aggiunti += 1
+                if aggiunti:
+                    logger.info('Icone dei generi: %d nomi italiani aggiunti in %s' % (aggiunti, addon))
+    except Exception:
+        logger.error(traceback.format_exc())
+
+
+LAVORO_VIDEOTECA = 's4me_lavoro_videoteca'
+
+
+def lavoro_videoteca(attivo):
+    # S4Me sta aggiungendo titoli alla libreria di Kodi (scansione, cartelle): la Home non va ricaricata finche dura
+    finestra = xbmcgui.Window(10000)
+    if attivo:
+        finestra.setProperty(LAVORO_VIDEOTECA, '1')
+    else:
+        finestra.clearProperty(LAVORO_VIDEOTECA)
+
+
+def libreria_con_titoli():
+    # (film, serie) presenti nella libreria di Kodi, letti dal database e non da Library.HasContent che Kodi tiene in memoria
+    esito = []
+    for metodo, chiave in (('VideoLibrary.GetMovies', 'movies'), ('VideoLibrary.GetTVShows', 'tvshows')):
+        risposta = get_data({"jsonrpc": "2.0", "method": metodo, "id": 1, "params": {"limits": {"start": 0, "end": 1}}})
+        esito.append(bool(((risposta.get('result') or {}).get('limits') or {}).get('total')))
+    return tuple(esito)
+
+
+def home_da_ricaricare(prima):
+    # la skin sceglie le righe della Home (Film in corso, Generi, Saghe...) quando la costruisce e non lo rifa: se era
+    # stata costruita con la libreria vuota, dopo una scansione che aggiunge film o serie resta vuota
+    if not prima or not config.get_setting("videolibrary_kodi"):
+        return False
+    return any(o and not p for p, o in zip(prima, libreria_con_titoli()))
+
+
+def home_ricaricabile():
+    # ricaricare la skin mentre un addon ha finestre aperte o lavora sulla libreria blocca Kodi: si fa solo a lavoro
+    # finito, senza finestre, scansioni o video
+    return not (xbmcgui.Window(10000).getProperty(LAVORO_VIDEOTECA) or
+                xbmc.getCondVisibility('System.HasActiveModalDialog | System.HasModalDialog | '
+                                       'Window.IsActive(busydialog) | Window.IsActive(busydialognocancel) | '
+                                       'Library.IsScanning | Player.HasMedia'))
+
+
+def _ricarica_libreria(file):
+    # Kodi non ridisegna da solo gli elenchi gia aperti (Home e libreria) quando un addon cambia punto di ripresa o
+    # visto: la spunta comparirebbe solo piu tardi. La fine di una scansione li ricarica tutti: se ne fa una della sola
+    # cartella del video, che non trova niente di nuovo e dura pochi millisecondi
+    cartella = file.replace('\\', '/').rsplit('/', 1)[0] + '/' if '/' in file.replace('\\', '/') else ''
+    if not cartella or xbmc.getCondVisibility('Library.IsScanningVideo'):
+        return
+    get_data({"jsonrpc": "2.0", "method": "VideoLibrary.Scan", "id": 1,
+              "params": {"directory": cartella, "showdialogs": False}})
+
+
+def ripresa_su_kodi(item, posizione, totale):
+    # S4Me riproduce i video della videoteca con il suo lettore: Kodi non salva il punto di ripresa sull'episodio o sul
+    # film della libreria, che quindi non compare in "In corso" nella Home. Lo si scrive qui, dall'1% come Trakt;
+    # posizione 0 lo toglie (video finito)
+    if not item.strm_path or not totale or not config.get_setting("videolibrary_kodi"):
+        return
+    if posizione and posizione < totale * 0.01:
+        return
+    try:
+        trovata = _voce_kodi(item.strm_path)
+        if not trovata:
+            logger.info('Ripresa nella libreria di Kodi: %s non trovato in libreria' % item.strm_path)
+            return
+        imposta, chiave, voce = trovata
+        get_data({"jsonrpc": "2.0", "method": imposta, "id": 1,
+                  "params": {chiave: voce[chiave], "resume": {"position": float(posizione) if posizione else 0.0,
+                                                              "total": float(totale) if posizione else 0.0}}})
+        logger.info('Ripresa nella libreria di Kodi: %s a %d secondi su %d' % (item.strm_path, posizione, totale))
+        _ricarica_libreria(voce.get('file') or '')
+    except Exception:
+        logger.error(traceback.format_exc())
+
+
+def stato_kodi(item):
+    # visto e punto di ripresa nella libreria di Kodi prima del video finto di playFromLibrary
+    if not item.strm_path or not config.get_setting("videolibrary_kodi"):
+        return None
+    try:
+        return _voce_kodi(item.strm_path)
+    except Exception:
+        logger.error(traceback.format_exc())
+        return None
+
+
+def rimetti_stato_kodi(stato):
+    # Kodi apre il video finto dal punto di ripresa: e' piu corto, lo crede finito, segna visto l'episodio e toglie il
+    # punto. Appena lo ha fatto si rimette com'era (il punto nuovo lo scrive ripresa_su_kodi allo stop)
+    if not stato:
+        return
+    imposta, chiave, voce = stato
+    if not (voce.get('resume') or {}).get('position'):
+        return                                   # senza punto di ripresa Kodi non cambia nulla
+
+    def lavoro():
+        xbmc.sleep(1500)
+        try:
+            resume = voce.get('resume') or {}
+            get_data({"jsonrpc": "2.0", "method": imposta, "id": 1,
+                      "params": {chiave: voce[chiave], "playcount": int(voce.get('playcount') or 0),
+                                 "resume": {"position": float(resume.get('position') or 0),
+                                            "total": float(resume.get('total') or 0)}}})
+            logger.info('Libreria di Kodi: stato di %s rimesso com\'era dopo il video finto' % voce.get('file', '')[-40:])
+        except Exception:
+            logger.error(traceback.format_exc())
+    threading.Thread(target=lavoro).start()
 
 
 def get_data(payload):
@@ -689,7 +1300,17 @@ def set_content(content_type, silent=False, custom=False):
 
     # Configure scraper
     if seleccion != -1:
+        inizio = time.time()
         xbmc.executebuiltin('Addon.OpenSettings({})'.format(values[seleccion]), True)
+        if time.time() - inizio < 1:
+            # su Android Kodi non aspetta la chiusura delle impostazioni: senza attesa il settings.xml dello scraper
+            # non c'e ancora e le finestre successive si aprono sopra quella delle impostazioni
+            monitor = xbmc.Monitor()
+            for _ in range(20):
+                if xbmc.getCondVisibility('Window.IsActive(addonsettings)') or monitor.waitForAbort(0.25):
+                    break
+            while xbmc.getCondVisibility('Window.IsActive(addonsettings)') and not monitor.waitForAbort(0.5):
+                pass
     else:
         continuar = False
 
@@ -1155,7 +1776,22 @@ def check_sources(new_movies_path='', new_tvshows_path=''):
         return False, False
 
 
+def _stessa_cartella(percorso):
+    # forma uniforme di un percorso, per riconoscere la stessa cartella scritta in modi diversi: special:// o
+    # percorso del sistema, con o senza barra finale, barre diverse, maiuscole e minuscole su Windows
+    if not percorso:
+        return ''
+    forma = xbmc.translatePath(percorso.strip()).replace('\\', '/').rstrip('/')
+    if sys.platform.startswith('win'):
+        forma = forma.lower()
+    return forma
+
+
 def update_sources(new='', old=''):
+    # aggiunge new alle sorgenti video di sources.xml e toglie old. Le cartelle si confrontano in forma uniforme
+    # (_stessa_cartella): prima bastava scriverla in un altro modo (barra finale, special://home/userdata invece di
+    # special://profile, percorso di Windows) per aggiungerla di nuovo a ogni avvio, a ogni cambio di versione
+    # dell'addon. Toglie anche i doppioni gia creati, solo tra le sorgenti di S4Me (nome che finisce in -s4me)
     if new == old: return
 
     SOURCES_PATH = xbmc.translatePath("special://userdata/sources.xml")
@@ -1173,32 +1809,31 @@ def update_sources(new='', old=''):
             source_nodes.appendChild(nodo_type)
         xmldoc.appendChild(source_nodes)
 
-    # collect nodes
-    # nodes = xmldoc.getElementsByTagName("video")
     video_node = xmldoc.childNodes[0].getElementsByTagName("video")[0]
-    paths_node = video_node.getElementsByTagName("path")
+    nuova, vecchia = _stessa_cartella(new), _stessa_cartella(old)
+    finale = '-' + config.PLUGIN_NAME
+    presenti = set()
+    cambiato = False
 
-    if old:
-        # delete old path
-        for node in paths_node:
-            if node.firstChild.data == old:
-                parent = node.parentNode
-                remove = parent.parentNode
-                remove.removeChild(parent)
-
-        # write changes
-        if sys.version_info[0] >= 3: #PY3
-            filetools.write(SOURCES_PATH, '\n'.join([x for x in xmldoc.toprettyxml().splitlines() if x.strip()]))
+    for source in list(video_node.getElementsByTagName("source")):
+        paths = source.getElementsByTagName("path")
+        if not paths or not paths[0].firstChild:
+            continue
+        forma = _stessa_cartella(paths[0].firstChild.data)
+        names = source.getElementsByTagName("name")
+        nome = names[0].firstChild.data if names and names[0].firstChild else ''
+        if vecchia and forma == vecchia and forma != nuova:
+            source.parentNode.removeChild(source)
+            cambiato = True
+            logger.debug("The path %s has been removed from sources.xml" % paths[0].firstChild.data)
+        elif forma in presenti and nome.endswith(finale):
+            source.parentNode.removeChild(source)
+            cambiato = True
+            logger.info("Sorgente doppia tolta da sources.xml: %s (%s)" % (nome, paths[0].firstChild.data))
         else:
-            filetools.write(SOURCES_PATH, '\n'.join([x for x in xmldoc.toprettyxml().splitlines() if x.strip()]), vfs=False)
-        logger.debug("The path %s has been removed from sources.xml" % old)
+            presenti.add(forma)
 
-    if new:
-        # create new path
-        list_path = [p.firstChild.data for p in paths_node]
-        if new in list_path:
-            logger.debug("The path %s already exists in sources.xml" % new)
-            return
+    if new and nuova not in presenti:
         logger.debug("The path %s does not exist in sources.xml" % new)
 
         # if the path does not exist we create one
@@ -1228,13 +1863,16 @@ def update_sources(new='', old=''):
 
         # Añadimos <source>  a <video>
         video_node.appendChild(source_node)
+        cambiato = True
+        logger.debug("The path %s has been added to sources.xml" % new)
+    elif new:
+        logger.debug("The path %s already exists in sources.xml" % new)
 
-        # write changes
+    if cambiato:
         if sys.version_info[0] >= 3: #PY3
             filetools.write(SOURCES_PATH, '\n'.join([x for x in xmldoc.toprettyxml().splitlines() if x.strip()]))
         else:
             filetools.write(SOURCES_PATH, '\n'.join([x for x in xmldoc.toprettyxml().splitlines() if x.strip()]), vfs=False)
-        logger.debug("The path %s has been added to sources.xml" % new)
 
 
 # Contrassegno per il servizio: l'opzione "videoteca di Kodi" l'ha cambiata la configurazione stessa, non l'utente.
@@ -1260,16 +1898,35 @@ def changed_by_setup(value):
         return False
 
 
-def ask_set_content(silent=False):
+def scan_videolibrary():
+    from specials import videolibrary
+    videolibrary.update_videolibrary()
+    update()
+
+
+def scan_after_setup():
+    """Scansione rimandata dalla prima configurazione: solo se la videoteca di S4Me contiene gia qualcosa."""
+    path = config.get_setting("videolibrarypath")
+    for folder in (config.get_setting("folder_movies"), config.get_setting("folder_tvshows")):
+        if filetools.listdir(filetools.join(path, folder)):
+            scan_videolibrary()
+            return
+
+
+def ask_set_content(silent=False, defer_scan=False):
+    """defer_scan: la scansione non parte qui e la funzione restituisce True se resta da fare.
+    Finita la scansione Kodi ricarica la pagina: durante la prima configurazione disegnerebbe S4Me sotto le domande."""
     # from core.support import dbg;dbg()
     logger.debug("videolibrary_kodi %s" % config.get_setting("videolibrary_kodi"))
+    scan = []
     def do_config(custom=True):
         if set_content("movie", True, custom) and set_content("tvshow", True, custom):
             platformtools.dialog_ok(config.get_localized_string(80026), config.get_localized_string(70104))
             _set_videolibrary_kodi(True)
-            from specials import videolibrary
-            videolibrary.update_videolibrary()
-            update()
+            if defer_scan:
+                scan.append(True)
+            else:
+                scan_videolibrary()
         else:
             platformtools.dialog_ok(config.get_localized_string(80026), config.get_localized_string(80024))
             _set_videolibrary_kodi(False)
@@ -1317,6 +1974,108 @@ def ask_set_content(silent=False):
     else:
         platformtools.dialog_ok(config.get_localized_string(80026), config.get_localized_string(80023))
         do_config(True)
+    return bool(scan)
+
+
+ANCORA_QUI = False
+
+# nell'ordine dell'impostazione next_ep_type: le tre viste di S4Me e poi le tre di Up Next
+VISTE = ['NextDialog', 'NextDialogExtended', 'NextDialogCompact', 'NextDialogUpNextClassic', 'NextDialogUpNextSimple',
+         'NextDialogUpNextFancy']
+# "Ancora qui?": stessi nomi e stesso ordine di VISTE, le tre di S4Me e poi le tre di Up Next
+ANCORA = ['NextDialogStill', 'NextDialogStillExtended', 'NextDialogStillCompact', 'NextDialogStillClassic',
+          'NextDialogStillSimple', 'NextDialogStillFancy']
+
+
+def nomi_finestre(ancora_qui=False):
+    # nomi delle scelte di "Tipi di vista" (next_ep_type) o di "Finestra di Ancora qui?" (next_ep_still_type)
+    # le due liste hanno gli stessi nomi e lo stesso ordine
+    return [config.get_localized_string(i) for i in (70755, 70756, 70757, 707384, 707460, 707461)]
+
+
+def aggiorna_nomi_finestre():
+    # le due voci delle impostazioni sono pulsanti: il nome della scelta attuale si salva accanto, per vederlo
+    for valore, nome, ancora in (('next_ep_type', 'next_ep_type_nome', False), ('next_ep_still_type', 'next_ep_still_nome', True)):
+        nomi = nomi_finestre(ancora)
+        scelta = config.get_setting(valore) or 0
+        testo = nomi[scelta] if 0 <= scelta < len(nomi) else nomi[0]
+        if config.get_setting(nome) != testo:
+            config.set_setting(nome, testo)
+
+
+def finestra_successivo(stile, ancora_qui=False, anteprima=False):
+    # "Ancora qui?": la finestra scelta nell'impostazione next_ep_still_type (vedi ANCORA).
+    # L'anteprima mostra quella chiesta: stile 3-8
+    if ancora_qui:
+        scelta = max(stile - 3, 0) if anteprima else (config.get_setting('next_ep_still_type') or 0)
+        scelta = scelta if 0 <= scelta < len(ANCORA) else 0
+        nome = ANCORA[scelta]
+        upnext = scelta >= 3
+    else:
+        nome = VISTE[stile if 0 <= stile < len(VISTE) else 0]
+        upnext = 'UpNext' in nome
+    if upnext:
+        return NextDialog(nome + '.xml', config.get_runtime_path(), 'UpNext', '1080i', upnext=True)
+    return NextDialog(nome + '.xml', config.get_runtime_path())
+
+
+def _visti_senza_spoiler():
+    # impostazione di Kodi "Mostra informazioni per gli elementi non visti", rispettata come fa Up Next:
+    # (mostra la trama, mostra l'immagine dell'episodio)
+    try:
+        risposta = jsontools.load(xbmc.executeJSONRPC(jsontools.dump({'jsonrpc': '2.0', 'id': 1,
+            'method': 'Settings.GetSettingValue', 'params': {'setting': 'videolibrary.showunwatchedplots'}})))
+        mostrati = risposta['result']['value']
+        if isinstance(mostrati, list):
+            return 1 in mostrati, 2 in mostrati
+    except Exception:
+        pass
+    return True, True
+
+
+def next_dialog_preview(stile):
+    # finestra dell'episodio successivo con un episodio di esempio, per vederne l'aspetto dalle impostazioni.
+    # stile: 0-5 come next_ep_type, 6-11 le finestre "Ancora qui?" nell'ordine di ANCORA.
+    # Resta aperta 10 secondi o fino a un tasto
+    global INFO, ANCORA_QUI
+    INFO = {'tvshowtitle': 'Stream4Me', 'season': 1, 'episode': 2, 'title': config.get_localized_string(707394), 'duration': 45 * 60,
+            'fanart': filetools.join(config.get_runtime_path(), 'resources', 'media', 'fanart.jpg'),
+            'plot': config.get_localized_string(707394), 'rating': 8.2, 'aired': '2026-01-01', 'anteprima': True}
+    ANCORA_QUI = stile >= 6
+    try:
+        finestra = finestra_successivo(stile - 3 if stile >= 6 else stile, ANCORA_QUI, anteprima=True)
+        durata = 10
+        for resto in range(durata * 10, 0, -1):
+            if finestra.is_exit():
+                break
+            finestra.set_remaining((resto + 9) // 10)
+            finestra.set_endtime((resto + 9) // 10)
+            finestra.set_progress(resto * 10.0 / durata)
+            xbmc.sleep(100)
+        finestra.close()
+    finally:
+        ANCORA_QUI = False
+
+
+def _di_fila(item, numero=None):
+    # episodi partiti da soli di fila, per "Ancora qui?". Senza numero: quanti ne ha l'episodio in corso (0 se non viene
+    # dalla fila). Con numero: lo segna per l'episodio che sta per partire. item None: azzera
+    from platformcode.next_episode import numeri
+    finestra = xbmcgui.Window(10000)
+    if item is None:
+        finestra.clearProperty('s4me_di_fila')
+        return 0
+    chiave = '%dx%02d' % numeri(item)
+    if numero is not None:
+        finestra.setProperty('s4me_di_fila', jsontools.dump({'ep': chiave, 'n': numero, 'ora': time.time()}))
+        return numero
+    try:
+        fila = jsontools.load(finestra.getProperty('s4me_di_fila') or '{}')
+        if fila.get('ep') == chiave and time.time() - fila.get('ora', 0) < 6 * 3600:
+            return int(fila.get('n', 0))
+    except Exception:
+        pass
+    return 0
 
 
 def next_ep(item):
@@ -1370,17 +2129,22 @@ class NextDialog(xbmcgui.WindowXMLDialog):
     continuewatching = True
 
     def __init__(self, *args, **kwargs):
+        self.upnext = kwargs.get('upnext', False)
+        self.tempo_totale = None
         self.action_exitkeys_id = [xbmcgui.ACTION_STOP, xbmcgui.ACTION_BACKSPACE, xbmcgui.ACTION_PREVIOUS_MENU, xbmcgui.ACTION_NAV_BACK]
         self.progress_control = None
 
         # set info
-        f = filetools.file_open(INFO, 'r')
-        full_info = f.read().split('\n')
-        full_info = full_info[1:]
-        f.close()
-        full_info = "".join(full_info)
-        info = jsontools.load(full_info)
-        info = info["infoLabels"]
+        if isinstance(INFO, dict):      # episodio fuori dalla videoteca: vedi next_episode.py
+            info = INFO
+        else:
+            f = filetools.file_open(INFO, 'r')
+            full_info = f.read().split('\n')
+            full_info = full_info[1:]
+            f.close()
+            full_info = "".join(full_info)
+            info = jsontools.load(full_info)
+            info = info["infoLabels"]
         if "fanart" in info: img = info["fanart"]
         elif "thumbnail" in info: img = info["thumbnail"]
         else: img = filetools.join(config.get_runtime_path(), "resources", "noimage.png")
@@ -1390,7 +2154,89 @@ class NextDialog(xbmcgui.WindowXMLDialog):
         if info.get("title",''):
             ep_title += ' - ' + info["title"]
         self.setProperty("ep_title", ep_title)
+        self.durata = info.get('duration') or 0
+        if self.upnext:
+            self.dati_upnext(info)
+        if ANCORA_QUI:
+            self.setProperty('ancora_qui', '1')
+        self.setProperty('pulsante', config.get_localized_string(707392 if ANCORA_QUI else 707385))
         self.show()
+
+    def countdown(self, start):
+        # secondi alla fine e barra del tempo, per le viste che li mostrano (Stile Up Next)
+        try:
+            remaining = max(xbmc.Player().getTotalTime() - xbmc.Player().getTime(), 0)
+        except Exception:
+            return
+        self.set_remaining(remaining)
+        self.set_endtime(remaining)
+        self.set_progress(min(remaining / start * 100, 100))
+
+    def set_progress(self, percento):
+        # la barra c'e solo nelle finestre di Up Next: nelle altre non si cerca, o Kodi scrive un errore nel log
+        if self.progress_control is None and not self.upnext:
+            self.progress_control = False
+        if self.progress_control is None:
+            try:
+                self.progress_control = self.getControl(3014)
+            except Exception:
+                self.progress_control = False
+        if self.progress_control:
+            self.progress_control.setPercent(percento)
+
+    def dati_upnext(self, info):
+        # le proprieta che leggono le finestre di Up Next
+        mostra_trama, mostra_immagine = (True, True) if info.get('playcount') or info.get('anteprima') \
+            else _visti_senza_spoiler()
+        fanart = info.get('fanart') or ''
+        episodio = info.get('thumbnail') or fanart
+        try:
+            voto = float(info.get('rating') or 0)
+        except (TypeError, ValueError):
+            voto = 0
+        data = str(info.get('aired') or info.get('premiered') or '')[:10]
+        try:
+            anno, mese, giorno = data.split('-')
+            data = xbmc.getRegion('dateshort').replace('%d', giorno).replace('%m', mese).replace('%Y', anno)
+        except ValueError:
+            data = ''
+        for nome, valore in (('tvshowtitle', info['tvshowtitle']), ('title', info.get('title') or ''),
+                             ('season', str(info['season'])), ('episode', str(info['episode'])),
+                             ('plot', info.get('plot') if mostra_trama else ''),
+                             ('rating', str(round(voto, 1)) if voto > 0 else ''), ('year', data),
+                             ('clearlogo', info.get('clearlogo') or ''), ('landscape', fanart), ('fanart', fanart),
+                             ('thumb', episodio if mostra_immagine else fanart)):
+            self.setProperty(nome, valore or '')
+        if info.get('anteprima'):
+            # nell'anteprima non c'e un video in corso: anche l'episodio "in conclusione" e di esempio
+            for nome, valore in (('title', info.get('title')), ('season', '1'), ('episode', '1'), ('art', fanart)):
+                self.setProperty('preview_finishing_' + nome, valore or '')
+
+    def set_remaining(self, remaining):
+        # secondi e, per le viste di Up Next, anche m:ss e l'icona con il conto alla rovescia (da 00 a 30)
+        remaining = max(int(remaining), 0)
+        if self.tempo_totale is None:
+            self.tempo_totale = remaining
+        self.setProperty('remaining', '%02d' % remaining if self.upnext else str(remaining))
+        if self.upnext:
+            minuti, secondi = divmod(remaining, 60)
+            self.setProperty('remaining_time', '%d:%02d' % (minuti, secondi))
+            icona = remaining if self.tempo_totale <= 30 else int(math.ceil(30.0 * remaining / self.tempo_totale))
+            self.setProperty('remaining_icon', '%02d' % min(icona, 30))
+
+    def set_endtime(self, remaining):
+        # "Termina alle", come Up Next: ora in cui finira l'episodio successivo se parte alla fine di questo.
+        # Senza la durata dell'episodio non si mostra
+        try:
+            durata = int(self.durata or 0)
+        except (TypeError, ValueError):
+            durata = 0
+        if durata <= 0:
+            return
+        import datetime
+        fine = datetime.datetime.now() + datetime.timedelta(seconds=int(remaining) + durata)
+        formato = xbmc.getRegion('time').replace(':%S', '').replace('%H%H', '%H')
+        self.setProperty('endtime', fine.strftime(formato))
 
     def set_exit(self, EXIT):
         self.EXIT = EXIT

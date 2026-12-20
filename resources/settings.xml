@@ -50,13 +50,28 @@
         <setting label="59997" type="lsep"/>
         <setting id="videolibrary_max_quality" type="bool" label="70729" default="false" visible="true"/>
         <setting id="next_ep" type="select" label="70748" lvalues="70832|70833|70732|70834" default="1"/>
-        <setting id="next_ep_type" type="select" label="70754" lvalues="70755|70756|70757" default="0" visible="!eq(-1,0)" subsetting="true"/>
-        <setting id="next_ep_seconds" type="slider" option="int" range="20,10,240" label="70749" default="40" visible="!eq(-2,0)" subsetting="true"/>
+        <setting id="next_ep_where" type="select" label="707387" lvalues="707388|707389" default="0" visible="!eq(-1,0)" subsetting="true"/>
+        <setting id="next_ep_type" type="select" label="70754" lvalues="70755|70756|70757|707384|707460|707461" default="0" visible="false"/>
+        <setting id="next_ep_type_nome" type="action" label="70754" action="RunPlugin(plugin://plugin.video.s4me/?eyJhY3Rpb24iOiAibmV4dF9lcF9zY2VnbGkiLCAiY2hhbm5lbCI6ICJzZXR0aW5nIiwgInF1YWxlIjogInRpcG8ifQ==)" default="" visible="!eq(-3,0)" subsetting="true"/>
+        <setting id="next_ep_still" type="slider" option="int" range="0,1,10" label="707390" default="0" visible="!eq(-4,0) + !eq(-4,3)" subsetting="true"/>
+        <setting id="next_ep_still_type" type="select" label="707475" lvalues="70755|70756|70757|707384|707460|707461" default="0" visible="false"/>
+        <setting id="next_ep_still_nome" type="action" label="707475" action="RunPlugin(plugin://plugin.video.s4me/?eyJhY3Rpb24iOiAibmV4dF9lcF9zY2VnbGkiLCAiY2hhbm5lbCI6ICJzZXR0aW5nIiwgInF1YWxlIjogImFuY29yYSJ9)" default="" visible="!eq(-6,0) + !eq(-6,3) + !eq(-2,0)" subsetting="true"/>
+        <setting id="next_ep_seconds" type="slider" option="int" range="20,10,240" label="70749" default="40" visible="!eq(-7,0)" subsetting="true"/>
         <setting id="watched_setting" type="slider" option="int" range="20,5,90" label="60634" default="80"/>
         <setting id="trakt_login" type="action" label="80052" action="RunPlugin(plugin://plugin.video.s4me/?ew0KICAgICJhY3Rpb24iOiAidHJha3RfbG9naW4iLA0KICAgICJjaGFubmVsIjogInNldHRpbmciDQp9)"/>
         <setting id="trakt_username" type="text" label="80056" default="" enable="false"/>
         <setting id="trakt_sync" type="bool" label="70109" default="false"/>
         <setting id="trakt_resume" type="bool" label="80060" default="false" enable="eq(-1,true)" subsetting="true"/>
+        <setting id="trakt_rate_end" type="select" label="707483" lvalues="707484|707485|707486|707487" default="0"/>
+        <setting id="trakt_scrobble_title" type="bool" label="707496" default="true"/>
+        <setting id="trakt_scrobble_movie" type="bool" label="707520" default="true"/>
+        <setting id="trakt_scrobble_episode" type="bool" label="707521" default="true"/>
+        <setting id="trakt_scrobble_notify" type="bool" label="707522" default="false"/>
+        <setting id="trakt_scrobble_offset" type="slider" option="int" range="0,1,30" label="707523" default="0"/>
+        <setting id="trakt_rate_min" type="slider" option="int" range="0,5,100" label="707517" default="75"/>
+        <setting id="trakt_rate_again" type="bool" label="707518" default="false"/>
+        <setting id="trakt_rate_default" type="slider" option="int" range="1,1,10" label="707519" default="6"/>
+        <setting id="trakt_startup_delay" type="slider" option="int" range="0,1,60" label="707527" default="0"/>
         <setting id="trakt_logout" type="action" label="80051" action="RunPlugin(plugin://plugin.video.s4me/?ew0KICAgICJhY3Rpb24iOiAidHJha3RfbG9nb3V0IiwNCiAgICAiY2hhbm5lbCI6ICJzZXR0aW5nIg0KfQ==)"/>
         <setting label="30030" type="lsep"/>
         <setting id="vidolibrary_preferences" type="action" label="60542" action="RunPlugin(plugin://plugin.video.s4me/?ew0KICAgICJhY3Rpb24iOiAiY2hhbm5lbF9jb25maWciLA0KICAgICJjaGFubmVsIjogInZpZGVvbGlicmFyeSINCn0==)"/>
@@ -86,7 +101,8 @@
         <setting id="quality_priority" type="bool" label="30069" default="false" visible="false"/>
 
         <setting id="servers_config" type="action" label="60538" action="RunPlugin(plugin://plugin.video.s4me/?ew0KICAgICJhY3Rpb24iOiAic2VydmVyc19tZW51IiwNCiAgICAiY2hhbm5lbCI6ICJzaG9ydGN1dHMiDQp9==)"/>
-        <setting id="debriders_config" type="action" label="60552" action="RunPlugin(plugin://plugin.video.s4me/?ew0KICAgICJhY3Rpb24iOiAic2VydmVyc19tZW51IiwNCiAgICAiY2hhbm5lbCI6ICJzaG9ydGN1dHMiLA0KCSJ0eXBlIjogImRlYnJpZGVycyINCn0==)"/>
+        <!-- nascosta finche non ci sono account per provare i debrider -->
+        <!-- <setting id="debriders_config" type="action" label="60552" action="RunPlugin(plugin://plugin.video.s4me/?ew0KICAgICJhY3Rpb24iOiAic2VydmVyc19tZW51IiwNCiAgICAiY2hhbm5lbCI6ICJzaG9ydGN1dHMiLA0KCSJ0eXBlIjogImRlYnJpZGVycyINCn0==)"/> -->
         <setting label="70578" type="lsep"/>
         <!-- <setting id="torrent_config" type="action" label="70253" action="RunPlugin(plugin://plugin.video.s4me/?ew0KICAgICJhY3Rpb24iOiJzZXR0aW5nX3RvcnJlbnQiLA0KICAgICJjaGFubmVsIjoic2V0dGluZyINCn0=)"/> -->
         <setting id="elementum_on_seed" type="bool" label="70805" default="false"/>
@@ -203,5 +219,34 @@
         <setting id="s4me_flaresolverr_install" type="action" label="Installa FlareSolverr" action="RunPlugin(plugin://plugin.video.s4me/?eyJhY3Rpb24iOiJzNG1lX2Rvd25sb2FkX2ZsYXJlc29sdmVyciIsImNoYW5uZWwiOiJzZXR0aW5nIn0=)" visible="eq(-3,false) + eq(-2,false) + eq(-12,true)"/>
         <setting id="s4me_flaresolverr_remove" type="action" label="Rimuovi FlareSolverr" action="RunPlugin(plugin://plugin.video.s4me/?eyJhY3Rpb24iOiJzNG1lX3JlbW92ZV9mbGFyZXNvbHZlcnIiLCJjaGFubmVsIjoic2V0dGluZyJ9)" visible="eq(-4,false) + eq(-3,true) + eq(-13,true)"/>
         <setting id="s4me_flaresolverr_window" type="select" values="Chiedi|Nascosta|Visibile" label="Finestra di FlareSolverr" default="Chiedi" visible="eq(-5,false) + eq(-14,true)"/>
+    </category>
+    <category label="707502">
+        <setting id="trakt_ks_enabled" type="bool" label="707528" default="false"/>
+        <setting id="trakt_ks_on_update" type="bool" label="707503" default="false" visible="eq(-1,true)"/>
+        <setting id="trakt_ks_add_movies" type="bool" label="707504" default="true" visible="eq(-2,true)"/>
+        <setting id="trakt_ks_clean_movies" type="bool" label="707505" default="false" visible="eq(-3,true)"/>
+        <setting id="trakt_ks_to_trakt_movies" type="bool" label="707506" default="true" visible="eq(-4,true)"/>
+        <setting id="trakt_ks_to_kodi_movies" type="bool" label="707507" default="true" visible="eq(-5,true)"/>
+        <setting id="trakt_ks_resume_movies" type="bool" label="707508" default="false" visible="eq(-6,true)"/>
+        <setting id="trakt_ks_add_episodes" type="bool" label="707509" default="true" visible="eq(-7,true)"/>
+        <setting id="trakt_ks_clean_episodes" type="bool" label="707510" default="false" visible="eq(-8,true)"/>
+        <setting id="trakt_ks_to_trakt_episodes" type="bool" label="707511" default="true" visible="eq(-9,true)"/>
+        <setting id="trakt_ks_to_kodi_episodes" type="bool" label="707512" default="true" visible="eq(-10,true)"/>
+        <setting id="trakt_ks_resume_episodes" type="bool" label="707513" default="false" visible="eq(-11,true)"/>
+        <setting id="trakt_ks_ratings" type="bool" label="707514" default="true" visible="eq(-12,true)"/>
+        <setting id="trakt_ks_notify" type="bool" label="707515" default="false" visible="eq(-13,true)"/>
+        <setting id="trakt_ks_notify_play" type="bool" label="707516" default="false" enable="eq(-1,true)" subsetting="true" visible="eq(-14,true)"/>
+        <setting id="trakt_sync_now2" type="action" label="707490" action="RunPlugin(plugin://plugin.video.s4me/?ew0KICAgICJhY3Rpb24iOiAidHJha3Rfc3luY19ub3ciLA0KICAgICJjaGFubmVsIjogInNldHRpbmciDQp9)" visible="eq(-15,true)"/>
+    </category>
+    <category label="TheIntroDB">
+        <setting id="tidb_on" type="bool" label="707529" default="false"/>
+        <setting id="tidb_intro" type="bool" label="707530" default="true" visible="eq(-1,true)"/>
+        <setting id="tidb_intro_auto" type="bool" label="707531" default="false" visible="eq(-2,true)" enable="eq(-1,true)"/>
+        <setting id="tidb_recap" type="bool" label="707532" default="true" visible="eq(-3,true)"/>
+        <setting id="tidb_recap_auto" type="bool" label="707533" default="false" visible="eq(-4,true)" enable="eq(-1,true)"/>
+        <setting id="tidb_credits" type="bool" label="707534" default="true" visible="eq(-5,true)"/>
+        <setting id="tidb_credits_auto" type="bool" label="707535" default="false" visible="eq(-6,true)" enable="eq(-1,true)"/>
+        <setting id="tidb_preview" type="bool" label="707536" default="true" visible="eq(-7,true)"/>
+        <setting id="tidb_preview_auto" type="bool" label="707537" default="false" visible="eq(-8,true)" enable="eq(-1,true)"/>
     </category>
 </settings>

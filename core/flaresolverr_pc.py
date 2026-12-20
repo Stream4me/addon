@@ -41,7 +41,7 @@ WINDOWS, LINUX, DOCKER = "windows", "linux", "docker"
 ASSETS = {WINDOWS: "flaresolverr_windows_x64.zip", LINUX: "flaresolverr_linux_x64.tar.gz"}
 DOCKER_IMAGE = "ghcr.io/flaresolverr/flaresolverr:latest"
 DOCKER_NAME = "flaresolverr"
-API_LATEST = "https://api.github.com/repos/FlareSolverr/FlareSolverr/releases/latest"
+RELEASES_LATEST = "https://github.com/FlareSolverr/FlareSolverr/releases/latest"
 DIRECT_URL = "https://github.com/FlareSolverr/FlareSolverr/releases/latest/download/"
 SIZES = {WINDOWS: "circa 400 MB da scaricare, 850 MB sul disco", LINUX: "circa 250 MB da scaricare, 750 MB sul disco",
          DOCKER: "immagine Docker ufficiale, alcune centinaia di MB"}
@@ -327,16 +327,8 @@ def show_problem(what, wait=True):
 
 
 def _release():
-    """Indirizzo e sha256 dell'ultima versione. Se l'API non risponde si usa il link diretto."""
-    try:
-        data = json.loads(urlopen(Request(API_LATEST, headers={"User-Agent": "S4Me"}), timeout=15).read().decode("utf-8"))
-        for asset in data.get("assets", []):
-            if asset.get("name") == ASSETS[kind()]:
-                digest = asset.get("digest") or ""
-                sha = digest[7:] if digest.startswith("sha256:") else ""
-                return asset["browser_download_url"], sha
-    except Exception as e:
-        logger.info("S4Me: FlareSolverr, API di GitHub non disponibile: %s" % e)
+    """Indirizzo dell'ultima versione, dal link diretto di GitHub (niente API, quindi nessun limite di richieste).
+    Senza API non c'e lo sha256 ufficiale: restano il collegamento https e il controllo della dimensione."""
     return DIRECT_URL + ASSETS[kind()], ""
 
 
@@ -494,17 +486,19 @@ def _start_docker(parsed):
 
 
 def _show_window():
-    """Con o senza finestra: la prima volta lo chiede, poi vale la risposta (si cambia nelle impostazioni)."""
+    """Con o senza finestra: lo chiede una volta sola, poi vale la risposta (si cambia nelle impostazioni)."""
     choice = config.get_setting("s4me_flaresolverr_window", default=WINDOW_ASK)
     if choice in (WINDOW_HIDDEN, WINDOW_VISIBLE):
         return choice == WINDOW_VISIBLE
-    # pulsanti: 1 = si, 2 = il terzo. Annulla o nessuna risposta entro 20 secondi: nascosta, e la prossima volta richiede
-    answer = xbmcgui.Dialog().yesnocustom(
-        TITLE, "FlareSolverr sta per partire. Vuoi vedere la sua finestra?\nLa scelta si cambia nelle impostazioni.",
-        customlabel="Nascosta", nolabel="Decidi dopo", yeslabel="Visibile", autoclose=20000)
-    if answer in (1, 2):
-        config.set_setting("s4me_flaresolverr_window", WINDOW_VISIBLE if answer == 1 else WINDOW_HIDDEN)
-    return answer == 1
+    # due scelte, sempre salvate: chiudere la finestra o non rispondere entro 20 secondi vale "Nascosta"
+    visible = xbmcgui.Dialog().yesno(
+        TITLE, "FlareSolverr sta per essere avviato.\n"
+               "Visibile: la finestra di FlareSolverr resta aperta sul desktop.\n"
+               "Nascosta: FlareSolverr funziona in background.\n"
+               "Modificabile nelle impostazioni di S4Me, sezione S4Me Assistant.",
+        nolabel="Nascosta", yeslabel="Visibile", autoclose=20000)
+    config.set_setting("s4me_flaresolverr_window", WINDOW_VISIBLE if visible else WINDOW_HIDDEN)
+    return bool(visible)
 
 
 def _pid_file():
@@ -701,6 +695,79 @@ def stop_ours():
         pass
 
 
+def _update_file():
+    return os.path.join(config.get_data_path(), "flaresolverr_update.json")
+
+
+def _update_state():
+    try:
+        with open(_update_file()) as f:
+            data = json.load(f)
+            return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _save_update_state(data):
+    try:
+        with open(_update_file(), "w") as f:
+            json.dump(data, f)
+    except Exception as e:
+        logger.info("S4Me: FlareSolverr, controllo aggiornamenti non salvato: %s" % e)
+
+
+def _version_tuple(text):
+    try:
+        return tuple(int(x) for x in str(text).lstrip("vV").split("."))
+    except ValueError:
+        return ()
+
+
+def _running_version(url):
+    """Versione di FlareSolverr in esecuzione (la dice la sua pagina principale), '' se non si legge."""
+    try:
+        data = urlopen(Request(_root_url(url), headers={"Connection": "close"}), timeout=5).read()
+        return str(json.loads(data.decode("utf-8", "replace")).get("version") or "")
+    except Exception:
+        return ""
+
+
+def _latest_tag():
+    """Ultima versione, letta dal reindirizzamento di github.com/.../releases/latest verso .../tag/vX.Y.Z:
+    e una pagina normale, non l'API di GitHub, quindi non consuma il suo limite di richieste."""
+    try:
+        final = urlopen(Request(RELEASES_LATEST, headers={"User-Agent": "S4Me"}), timeout=15).geturl()
+        tag = final.rstrip("/").rsplit("/", 1)[-1]
+        return tag if _version_tuple(tag) else ""
+    except Exception as e:
+        logger.info("S4Me: FlareSolverr, versione piu recente non letta: %s" % e)
+        return ""
+
+
+def check_update(url):
+    """All'apertura di Kodi: se su GitHub c'e una versione piu nuova di quella
+    installata chiede se aggiornarla. Solo per il programma scaricato da S4Me (non Docker). 'Non ora' ricorda la
+    versione, cosi non si richiede finche non ne esce un'altra."""
+    if kind() == DOCKER or not exe_path() or xbmc.Player().isPlaying():
+        return
+    state = _update_state()
+    installed, latest = _running_version(url), _latest_tag()
+    if not _version_tuple(installed) or not _version_tuple(latest):
+        return
+    logger.info("S4Me: FlareSolverr installato %s, ultima versione %s" % (installed, latest))
+    if _version_tuple(latest) <= _version_tuple(installed) or state.get("declined") == latest:
+        return
+    # senza risposta entro 30 secondi vale "No"
+    if xbmcgui.Dialog().yesno(TITLE, "Esiste FlareSolverr %s (hai la %s).\nLo aggiorno adesso? %s"
+                              % (latest.lstrip("vV"), installed, SIZES[kind()]),
+                              nolabel="Non ora", yeslabel="Aggiorna", autoclose=30000):
+        if download():
+            _ready()
+    else:
+        state["declined"] = latest
+        _save_update_state(state)
+
+
 def start_with_kodi(lost=False):
     """All'apertura di Kodi: avvia FlareSolverr se e scelto nelle impostazioni ed e gia su questo PC.
     Qui non si propone di scaricarlo: lo fa ensure_running quando un sito lo richiede.
@@ -713,12 +780,13 @@ def start_with_kodi(lost=False):
             return
         with _lock:
             if _is_running(url):
-                return
-            if is_installed():
+                pass
+            elif is_installed():
                 _start(url, quiet=True)
             elif lost:
                 logger.info("S4Me: FlareSolverr non trovato in %s" % _chosen_dir())
                 _notify("Non si trova più in %s. Puoi reinstallarlo dalle impostazioni di S4Me" % _chosen_dir(), 10000)
+        check_update(url)
     except Exception:
         import traceback
         logger.error(traceback.format_exc())

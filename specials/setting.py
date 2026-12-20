@@ -1211,6 +1211,11 @@ def trakt_login(item):
     trakt_tools.login_trakt()
 
 
+def trakt_sync_now(item):
+    from core import trakt_extra
+    trakt_extra.sync_now()
+
+
 def trakt_logout(item):
     from core import trakt_tools
     if not trakt_tools.is_logged_in():
@@ -1272,3 +1277,41 @@ def watch_import(item):
     else:
         platformtools.dialog_ok(config.get_localized_string(20000), 'Copia ripristinata: %d titoli con punti di visione.' % n)
 
+
+def next_ep_scegli(item):
+    # "Tipi di vista" e "Finestra di Ancora qui?": si sceglie dalla lista, si vede subito l'anteprima e si conferma.
+    # Con le impostazioni aperte Kodi ignorerebbe la scrittura: si chiudono e alla fine si riaprono sulla stessa voce
+    import xbmc
+    from platformcode import xbmc_videolibrary
+    from core import trakt_tools
+    ancora = item.quale == 'ancora'
+    impostazione = 'next_ep_still_type' if ancora else 'next_ep_type'
+    titolo = config.get_localized_string(707475 if ancora else 70754)
+    voci = xbmc_videolibrary.nomi_finestre(ancora)
+    aperte = trakt_tools._close_settings_dialog()
+    scelta = config.get_setting(impostazione) or 0
+    while True:
+        scelta = platformtools.dialog_select(titolo, voci, preselect=scelta)
+        if scelta < 0:
+            break
+        # anteprime 6-11: le finestre "Ancora qui?" nell'ordine di xbmc_videolibrary.ANCORA
+        xbmc_videolibrary.next_dialog_preview(6 + scelta if ancora else scelta)
+        if platformtools.dialog_yesno(titolo, config.get_localized_string(707480),
+                                      yeslabel=config.get_localized_string(707481),
+                                      nolabel=config.get_localized_string(707482)):
+            config.set_setting(impostazione, scelta)
+            break
+    xbmc_videolibrary.aggiorna_nomi_finestre()
+    if aperte:
+        # di nuovo nelle impostazioni, categoria Videoteca, sulla voce appena usata. I numeri dei controlli: categorie
+        # da -200 e voci da -180 (Kodi 21), da -100 e -80 nelle versioni vecchie; un numero che non c'e' non fa nulla
+        config.open_settings()
+        monitor = xbmc.Monitor()
+        for _ in range(40):
+            if trakt_tools._settings_open() or monitor.waitForAbort(0.25):
+                break
+        xbmc.sleep(300)
+        voce = 14 if ancora else 11                # contano anche separatori e voci nascoste
+        for categorie, voci in ((-100, -80), (-200, -180)):
+            xbmc.executebuiltin('SetFocus(%d)' % (categorie + 2))
+            xbmc.executebuiltin('SetFocus(%d)' % (voci + voce))

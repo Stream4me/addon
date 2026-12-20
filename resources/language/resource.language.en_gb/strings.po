@@ -6597,7 +6597,7 @@ msgid "Choose how S4Me saves the playback position"
 msgstr ""
 
 msgctxt "#80058"
-msgid "Without local database (Default)"
+msgid "Without local database"
 msgstr ""
 
 msgctxt "#80059"
@@ -6647,3 +6647,331 @@ msgstr ""
 msgctxt "#80070"
 msgid "Signed in as %s"
 msgstr ""
+
+msgctxt "#707384"
+msgid "Up Next classic"
+msgstr "Up Next classic"
+
+msgctxt "#707385"
+msgid "Watch now"
+msgstr ""
+
+msgctxt "#707386"
+msgid "Next episode in [COLOR FF33B5D2]$INFO[Window.Property(remaining)][/COLOR] seconds"
+msgstr ""
+
+msgctxt "#707387"
+msgid "Where"
+msgstr ""
+
+msgctxt "#707388"
+msgid "Library only"
+msgstr ""
+
+msgctxt "#707389"
+msgid "Library and channels"
+msgstr ""
+
+msgctxt "#707390"
+msgid "Episodes in a row before \"Still watching?\" (0 = never)"
+msgstr ""
+
+msgctxt "#707391"
+msgid "Still watching?"
+msgstr ""
+
+msgctxt "#707392"
+msgid "Continue watching"
+msgstr ""
+
+msgctxt "#707394"
+msgid "Sample episode"
+msgstr ""
+
+msgctxt "#707395"
+msgid "Ends at: $INFO[Window.Property(endtime)]"
+msgstr ""
+
+msgctxt "#707450"
+msgid "Close"
+msgstr "Close"
+
+msgctxt "#707451"
+msgid "Continue watching in [COLOR FF12A0C7]$INFO[Window.Property(remaining)][/COLOR] seconds"
+msgstr "Continue watching in [COLOR FF12A0C7]$INFO[Window.Property(remaining)][/COLOR] seconds"
+
+msgctxt "#707452"
+msgid "Up next in [COLOR FF12A0C7]$INFO[Window.Property(remaining)][/COLOR] seconds"
+msgstr "Up next in [COLOR FF12A0C7]$INFO[Window.Property(remaining)][/COLOR] seconds"
+
+msgctxt "#707453"
+msgid "Next episode in [COLOR FF12A0C7]$INFO[Window.Property(remaining)][/COLOR] seconds"
+msgstr "Next episode in [COLOR FF12A0C7]$INFO[Window.Property(remaining)][/COLOR] seconds"
+
+msgctxt "#707454"
+msgid "Next episode in $INFO[Window.Property(credits_remaining)] s"
+msgstr "Next episode in $INFO[Window.Property(credits_remaining)] s"
+
+msgctxt "#707455"
+msgid "Back: keep watching"
+msgstr "Back: keep watching"
+
+msgctxt "#707456"
+msgid "Up next in [COLOR FF12A0C7]$INFO[Window.Property(remaining_time)][/COLOR]"
+msgstr "Up next in [COLOR FF12A0C7]$INFO[Window.Property(remaining_time)][/COLOR]"
+
+msgctxt "#707457"
+msgid "Next episode in [COLOR FF12A0C7]$INFO[Window.Property(remaining_time)][/COLOR]"
+msgstr "Next episode in [COLOR FF12A0C7]$INFO[Window.Property(remaining_time)][/COLOR]"
+
+msgctxt "#707458"
+msgid "Continue watching in [COLOR FF12A0C7]$INFO[Window.Property(remaining_time)][/COLOR]"
+msgstr "Continue watching in [COLOR FF12A0C7]$INFO[Window.Property(remaining_time)][/COLOR]"
+
+msgctxt "#707459"
+msgid "Now finishing"
+msgstr "Now finishing"
+
+msgctxt "#707460"
+msgid "Up Next simple"
+msgstr "Up Next simple"
+
+msgctxt "#707461"
+msgid "Up Next fancy"
+msgstr "Up Next fancy"
+
+msgctxt "#707462"
+msgid "Skip intro"
+msgstr "Skip intro"
+
+msgctxt "#707463"
+msgid "Skip recap"
+msgstr "Skip recap"
+
+msgctxt "#707464"
+msgid "Skip intro and recap (TheIntroDB)"
+msgstr "Skip intro and recap (TheIntroDB)"
+
+msgctxt "#707465"
+msgid "Off"
+msgstr "Off"
+
+msgctxt "#707466"
+msgid "Show the button"
+msgstr "Show the button"
+
+msgctxt "#707467"
+msgid "Skip by itself"
+msgstr "Skip by itself"
+
+msgctxt "#707475"
+msgid "\"Still watching?\" window"
+msgstr "\"Still watching?\" window"
+
+msgctxt "#707480"
+msgid "Use this window?"
+msgstr "Use this window?"
+
+msgctxt "#707481"
+msgid "Use this"
+msgstr "Use this"
+
+msgctxt "#707482"
+msgid "Choose another"
+msgstr "Choose another"
+
+msgctxt "#707483"
+msgid "Ask for a rating at the end of playback"
+msgstr "Ask for a rating at the end of playback"
+
+msgctxt "#707484"
+msgid "Never"
+msgstr "Never"
+
+msgctxt "#707485"
+msgid "Movies only"
+msgstr "Movies only"
+
+msgctxt "#707486"
+msgid "Episodes only"
+msgstr "Episodes only"
+
+msgctxt "#707487"
+msgid "Movies and episodes"
+msgstr "Movies and episodes"
+
+msgctxt "#707488"
+msgid "Add videolibrary titles to the Trakt collection"
+msgstr "Add videolibrary titles to the Trakt collection"
+
+msgctxt "#707489"
+msgid "Remove from the collection titles no longer in the videolibrary"
+msgstr "Remove from the collection titles no longer in the videolibrary"
+
+msgctxt "#707490"
+msgid "Sync with Trakt now"
+msgstr "Sync with Trakt now"
+
+msgctxt "#707496"
+msgid "Scrobble by title and year when the TMDB id is missing"
+msgstr "Scrobble by title and year when the TMDB id is missing"
+
+msgctxt "#707502"
+msgid "Trakt Kodi library"
+msgstr "Trakt Kodi library"
+
+msgctxt "#707503"
+msgid "Sync after every library update"
+msgstr "Sync after every library update"
+
+msgctxt "#707504"
+msgid "Movies: add library movies to the Trakt collection"
+msgstr "Movies: add library movies to the Trakt collection"
+
+msgctxt "#707505"
+msgid "Movies: remove from the Trakt collection those no longer in the library"
+msgstr "Movies: remove from the Trakt collection those no longer in the library"
+
+msgctxt "#707506"
+msgid "Movies: send movies watched in Kodi to Trakt"
+msgstr "Movies: send movies watched in Kodi to Trakt"
+
+msgctxt "#707507"
+msgid "Movies: mark as watched in Kodi the movies watched on Trakt"
+msgstr "Movies: mark as watched in Kodi the movies watched on Trakt"
+
+msgctxt "#707508"
+msgid "Movies: bring Trakt resume points to Kodi"
+msgstr "Movies: bring Trakt resume points to Kodi"
+
+msgctxt "#707509"
+msgid "Episodes: add library episodes to the Trakt collection"
+msgstr "Episodes: add library episodes to the Trakt collection"
+
+msgctxt "#707510"
+msgid "Episodes: remove from the Trakt collection those no longer in the library"
+msgstr "Episodes: remove from the Trakt collection those no longer in the library"
+
+msgctxt "#707511"
+msgid "Episodes: send episodes watched in Kodi to Trakt"
+msgstr "Episodes: send episodes watched in Kodi to Trakt"
+
+msgctxt "#707512"
+msgid "Episodes: mark as watched in Kodi the episodes watched on Trakt"
+msgstr "Episodes: mark as watched in Kodi the episodes watched on Trakt"
+
+msgctxt "#707513"
+msgid "Episodes: bring Trakt resume points to Kodi"
+msgstr "Episodes: bring Trakt resume points to Kodi"
+
+msgctxt "#707514"
+msgid "Sync ratings between Kodi and Trakt"
+msgstr "Sync ratings between Kodi and Trakt"
+
+msgctxt "#707515"
+msgid "Show sync notifications"
+msgstr "Show sync notifications"
+
+msgctxt "#707516"
+msgid "Show notifications also during playback"
+msgstr "Show notifications also during playback"
+
+msgctxt "#707517"
+msgid "Minimum view time to ask for a rating (percent)"
+msgstr "Minimum view time to ask for a rating (percent)"
+
+msgctxt "#707518"
+msgid "Allow rating a title again"
+msgstr "Allow rating a title again"
+
+msgctxt "#707519"
+msgid "Default rating"
+msgstr "Default rating"
+
+msgctxt "#707520"
+msgid "Scrobble movies"
+msgstr "Scrobble movies"
+
+msgctxt "#707521"
+msgid "Scrobble episodes"
+msgstr "Scrobble episodes"
+
+msgctxt "#707522"
+msgid "Notify on every scrobble"
+msgstr "Notify on every scrobble"
+
+msgctxt "#707523"
+msgid "Scrobble start delay (minutes)"
+msgstr "Scrobble start delay (minutes)"
+
+msgctxt "#707527"
+msgid "Trakt service start delay (seconds)"
+msgstr "Trakt service start delay (seconds)"
+
+msgctxt "#707528"
+msgid "Sync the Kodi library with Trakt"
+msgstr "Sync the Kodi library with Trakt"
+
+msgctxt "#707529"
+msgid "Enable TheIntroDB"
+msgstr "Enable TheIntroDB"
+
+msgctxt "#707530"
+msgid "Enable intro skip"
+msgstr "Enable intro skip"
+
+msgctxt "#707531"
+msgid "Automatically skip intros"
+msgstr "Automatically skip intros"
+
+msgctxt "#707532"
+msgid "Enable recap skip"
+msgstr "Enable recap skip"
+
+msgctxt "#707533"
+msgid "Automatically skip recaps"
+msgstr "Automatically skip recaps"
+
+msgctxt "#707534"
+msgid "Enable credits skip"
+msgstr "Enable credits skip"
+
+msgctxt "#707535"
+msgid "Automatically skip credits"
+msgstr "Automatically skip credits"
+
+msgctxt "#707536"
+msgid "Enable preview skip"
+msgstr "Enable preview skip"
+
+msgctxt "#707537"
+msgid "Automatically skip previews"
+msgstr "Automatically skip previews"
+
+msgctxt "#707538"
+msgid "Skip credits"
+msgstr "Skip credits"
+
+msgctxt "#707539"
+msgid "Skip preview"
+msgstr "Skip preview"
+
+msgctxt "#707540"
+msgid "Delete list"
+msgstr "Delete list"
+
+msgctxt "#707541"
+msgid "Delete from the video library the %d titles of \"%s\"?\nTheir files in the S4Me video library are deleted."
+msgstr "Delete from the video library the %d titles of \"%s\"?\nTheir files in the S4Me video library are deleted."
+
+msgctxt "#707542"
+msgid "%d titles from other sources stay."
+msgstr "%d titles from other sources stay."
+
+msgctxt "#707543"
+msgid "\"%s\" has no titles from the S4Me video library."
+msgstr "\"%s\" has no titles from the S4Me video library."
+
+msgctxt "#707544"
+msgid "%d titles of \"%s\" deleted"
+msgstr "%d titles of \"%s\" deleted"

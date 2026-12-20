@@ -37,6 +37,10 @@ def run(item=None):
     # Load or Repare Settings, first configuration
     from platformcode import first_setup
     first_setup.check(item)
+    if first_setup.pending_scan and not (item.channel == 'channelselector' and item.action == 'getmainlist'):
+        first_setup.pending_scan = False
+        from platformcode import xbmc_videolibrary
+        xbmc_videolibrary.scan_after_setup()
 
     # Acrions
     logger.debug(item.tostring())
@@ -62,6 +66,11 @@ def run(item=None):
             elif item.action == 'filterchannels': # Action for channel listing on channelselector
                 itemlist = channelselector.filterchannels(item.channel_type)
             platformtools.render_items(itemlist, item)
+            if first_setup.pending_scan:
+                # la scansione rimandata dalla prima configurazione parte solo ora che il menu e mostrato
+                first_setup.pending_scan = False
+                from platformcode import xbmc_videolibrary
+                xbmc_videolibrary.scan_after_setup()
 
 
         # Special action for playing a video from the library
@@ -428,7 +437,8 @@ def findvideos(item, itemlist=[]):
         from core import db
         db['player']['itemlist'] = []
         db.close()
-        play(itemlist[0].clone(no_return=True))
+        # auto_next: l'episodio successivo parte da solo anche con un solo server (l'autoplay ne richiede almeno due)
+        play(itemlist[0].clone(no_return=True, auto_next=item.auto_next))
     else:
         platformtools.serverWindow(item, itemlist)
 
@@ -495,8 +505,6 @@ def actions(item):
                 else:
                     if not config.get_setting('trakt_username'):
                         trakt_tools.update_username_async()
-                    if not xbmc.getCondVisibility('System.HasAddon(script.trakt)') and config.get_setting('install_trakt'):
-                        trakt_tools.ask_install_script()
             itemlist = trakt_tools.trakt_check(itemlist, sync_trakt=not cached)
         else:
             config.set_setting('install_trakt', True)
@@ -505,13 +513,19 @@ def actions(item):
             findvideos(item, itemlist)
         else:
             platformtools.render_items(itemlist, item)
+            if trakt_on:
+                trakt_tools.note_drawn()
             if trakt_on and not cached:
                 # la lista e' gia visibile: si salva per il prossimo ridisegno
                 trakt_tools.save_listing(itemlist)
 
 
 def playFromLibrary(item):
-    if not item.next_ep: platformtools.fakeVideo()
+    if not item.next_ep:
+        from platformcode import xbmc_videolibrary
+        stato = xbmc_videolibrary.stato_kodi(item)
+        platformtools.fakeVideo()
+        xbmc_videolibrary.rimetti_stato_kodi(stato)
     item.action = item.next_action if item.next_action else 'findvideos'
     logger.debug('Executing channel', item.channel, 'method', item.action)
     return run(item)

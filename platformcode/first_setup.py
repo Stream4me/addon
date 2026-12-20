@@ -90,28 +90,42 @@ def _needs_videolibrary():
     return True
 
 
+# True quando la prima configurazione ha rimandato la scansione della videoteca: la fa launcher.run dopo il menu
+pending_scan = False
+
+
 def check(item):
-    """Chiamata a ogni apertura di S4Me."""
+    """Chiamata a ogni apertura di S4Me. True se ha mostrato le domande della prima configurazione."""
+    global pending_scan
     window = xbmcgui.Window(10000)
     if window.getProperty(PROP_OPEN):
-        return  # la domanda e gia aperta: un'altra richiesta (widget, secondo clic) non la ripete
+        return False  # la domanda e gia aperta: un'altra richiesta (widget, secondo clic) non la ripete
+    import traceback
+    shown = False
     try:
         # vuoto anche quando Kodi non ha letto settings.xml: i valori di adesso sono quelli iniziali, non i veri
         readable = config.get_setting('show_once')
-        if _needs_videolibrary():
-            readable = True
+        first = False
+        try:
+            if _needs_videolibrary():
+                readable = first = shown = True
+                window.setProperty(PROP_OPEN, '1')
+                from platformcode import xbmc_videolibrary
+                pending_scan = xbmc_videolibrary.ask_set_content(silent=False, defer_scan=True)
+        except Exception:
+            # un errore della videoteca non deve saltare la domanda sui siti protetti
+            logger.error(traceback.format_exc())
+        # subito dopo la videoteca; le altre volte solo aprendo il menu, non da un widget o mentre parte un video
+        if readable and (first or item.action == 'getmainlist') and SITES not in _answers() \
+                and not xbmc.Monitor().abortRequested():
             window.setProperty(PROP_OPEN, '1')
-            from platformcode import xbmc_videolibrary
-            xbmc_videolibrary.ask_set_content(silent=False)
-        # solo aprendo il menu, non da un widget o mentre parte un video
-        if readable and item.action == 'getmainlist' and SITES not in _answers():
-            window.setProperty(PROP_OPEN, '1')
+            shown = True
             _ask_sites()
     except Exception:
-        import traceback
         logger.error(traceback.format_exc())
     finally:
         window.clearProperty(PROP_OPEN)
+    return shown
 
 
 # ------------------------------------------------------------ siti protetti
@@ -121,7 +135,8 @@ def _sites_ready():
     from core import flaresolverr_pc, s4me_assistant
     if not s4me_assistant.is_enabled():
         return False
-    return s4me_assistant._is_android() or flaresolverr_pc.is_installed() or s4me_assistant._flaresolverr_ready() \
+    # su Android vale solo l'app che risponde davvero, non il fatto di essere su Android
+    return flaresolverr_pc.is_installed() or s4me_assistant._flaresolverr_ready() \
         or s4me_assistant._raw_test_connection()[0]
 
 
@@ -141,10 +156,14 @@ def _choose_method():
     from core import flaresolverr_pc, s4me_assistant
     android, here = s4me_assistant._is_android(), flaresolverr_pc.kind()
     # stesso ordine dei valori di s4me_cf_method: 0 app, 1 FlareSolverr, 2 Automatico
-    names = ['S4Me Assistant (App per Android)', 'FlareSolverr (App per Windows e per Linux)', 'Entrambi']
-    method = platformtools.dialog_select('Metodi disponibili', names, preselect=0 if android else 1)
+    if android:
+        method = 0      # su Android FlareSolverr non si installa: solo l'app
+    else:
+        names = ['S4Me Assistant (App per Android)', 'FlareSolverr (App per Windows e per Linux)', 'Entrambi']
+        method = platformtools.dialog_select('Metodi disponibili', names, preselect=1)
     if method < 0:
         return False
+    # il bypass si accende solo con un metodo scelto, e resta acceso solo se qualcosa e stato configurato
     before = {k: config.get_setting(k) for k in ('s4me_enabled', 's4me_cf_method')}
     config.set_setting('s4me_enabled', True)
     config.set_setting('s4me_cf_method', method)
