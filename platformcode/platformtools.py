@@ -389,6 +389,11 @@ def render_items(itemlist, parent_item):
 
         set_infolabels(listitem, item)
 
+        # il tasto "Successivo" senza tipo (ricerca) Kodi lo disegna con la cartella
+        if (item.nextPage or config.get_localized_string(30992) in item.title) \
+                and item.infoLabels.get('mediatype') not in ['movie', 'tvshow', 'season', 'episode']:
+            listitem.setInfo('video', {'mediatype': 'movie'})
+
         # context menu
         if parent_item.channel != 'special':
             context_commands = def_context_commands + set_context_commands(item, item_url, parent_item)
@@ -637,6 +642,20 @@ def set_infolabels(listitem, item, player=False):
         set_uniqueids(listitem, item)
 
 
+def chiave_episodio(item, stagione, episodio):
+    """
+    Chiave dello stato di visione di un episodio: "SxE". Negli anime il sito conta come voci a se le parti di un
+    episodio lungo (parte 1/2 e 2/2 hanno lo stesso episodio TMDB): dalla seconda parte in poi si aggiunge "pN",
+    cosi ogni voce del sito tiene il suo stato e il suo punto di ripresa.
+    """
+    chiave = '{}x{}'.format(stagione, episodio)
+    try:
+        parte = int(item.anime_parte or 0)
+    except (TypeError, ValueError):
+        parte = 0
+    return '%sp%d' % (chiave, parte) if parte > 1 else chiave
+
+
 def set_uniqueids(listitem, item):
     """
     Passa al player gli id TMDb, IMDb e TVDB come uniqueid, cosi gli addon di servizio che li leggono dal
@@ -657,6 +676,12 @@ def set_uniqueids(listitem, item):
         tvdb_id = str(info.get('tvdb_id') or '').strip()
         if tvdb_id.isdigit() and int(tvdb_id) > 0:
             ids['tvdbshow' if episodio else 'tvdb'] = tvdb_id
+        try:
+            if 0 < int(item.anime_parte or 0) < int(item.anime_parti or 0):
+                # Trakt ha l'episodio intero: si comunica solo alla fine dell'ultima parte
+                listitem.setProperty('s4me_no_trakt', '1')
+        except (TypeError, ValueError):
+            pass
         if ids:
             default = 'tmdbshow' if 'tmdbshow' in ids else 'tmdb' if 'tmdb' in ids else list(ids)[0]
             listitem.getVideoInfoTag().setUniqueIDs(ids, default)
@@ -819,6 +844,10 @@ def set_context_commands(item, item_url, parent_item, **kwargs):
                 and ((item.contentType in ['movie', 'episode'] and item.action in ['findvideos', 'avvia'])
                      or (item.contentType in ['tvshow', 'season'] and item.action in ['seasons', 'get_seasons', 'episodios'])
                      or (item.channel == 'filmontv' and item.action == 'click' and item.contentType in ['movie', 'tvshow'])):
+            context_commands.append(('Opzioni Trakt S4Me', "RunPlugin(%s?%s&%s)" % (sys.argv[0], item_url, 'channel=trakt_tools&action=opzioni_trakt')))
+        elif config.get_setting('trakt_sync') and item.channel == 'videolibrary' and item.infoLabels.get('tmdb_id') \
+                and item.contentType in ['movie', 'tvshow', 'season', 'episode']:
+            # videoteca: voti, watchlist e collezione (i visti li gestisce la videoteca)
             context_commands.append(('Opzioni Trakt S4Me', "RunPlugin(%s?%s&%s)" % (sys.argv[0], item_url, 'channel=trakt_tools&action=opzioni_trakt')))
         if item.contentType in ['movie', 'episode'] and config.get_setting('autoplay'):
             context_commands.append((config.get_localized_string(70192), "RunPlugin(%s?%s&%s)" % (sys.argv[0], item_url, 'disableAutoplay=true')))
@@ -1114,6 +1143,8 @@ def play_video(item, strm=False, force_direct=False, autoplay=False):
             return
 
         default_action = config.get_setting("default_action")
+        if item.auto_next and default_action == 0:
+            default_action = 2      # episodio successivo: niente "Scegli un'opzione", si parte con la qualita migliore
         logger.debug("default_action=%s" % default_action)
 
         # pass referer
@@ -1829,7 +1860,9 @@ def get_played_time(item):
     try:
         result = db['viewed'].get(ID)
         if type(result) == dict:
-            result = db['viewed'].get(ID, {}).get('{}x{}'.format(s, e), 0)
+            result = db['viewed'].get(ID, {}).get(chiave_episodio(item, s, e), 0)
+        elif e:
+            result = 0      # punto di un film con lo stesso id TMDB della serie
         played_time = result
     except:
         import traceback
@@ -1840,7 +1873,7 @@ def get_played_time(item):
     def local_time():
         try:
             times = db['viewed_time'].get(ID)
-            return float((times.get('{}x{}'.format(s, e), 0) if type(times) == dict else times) or 0)
+            return float((times.get(chiave_episodio(item, s, e), 0) if type(times) == dict else times) or 0)
         except:
             return 0
 
@@ -1951,11 +1984,16 @@ def set_played_time(item):
 
     try:
         if e:
+            # film e serie possono avere lo stesso id TMDB: al posto degli episodi puo esserci il punto di un film
             newDict = db['viewed'].get(ID, {})
-            newDict['{}x{}'.format(s, e)] = played_time
+            if not isinstance(newDict, dict):
+                newDict = {}
+            newDict[chiave_episodio(item, s, e)] = played_time
             db['viewed'][ID] = newDict
             times = db['viewed_time'].get(ID, {})
-            times['{}x{}'.format(s, e)] = time.time()
+            if not isinstance(times, dict):
+                times = {}
+            times[chiave_episodio(item, s, e)] = time.time()
             db['viewed_time'][ID] = times
         else:
             db['viewed'][ID] = played_time
@@ -2203,10 +2241,10 @@ def serverWindow(item, itemlist, runDirectly=True):
         db['player']['itemlist'] = itemlist
         db.close()
 
-        if (config.get_setting('autoplay') or item.da_upnext) and not item.disableAutoplay:
-            # richiesta da UpNext: il passaggio all'episodio successivo e' automatico, niente finestra dei server
+        if (config.get_setting('autoplay') or item.auto_next) and not item.disableAutoplay:
+            # auto_next (vedi next_episode.py): il passaggio all'episodio successivo e' automatico, niente finestra dei server
             from core import autoplay
-            autoplay.start(itemlist, item.clone(autoplay=True) if item.da_upnext else item)
+            autoplay.start(itemlist, item.clone(autoplay=True) if item.auto_next else item)
         else:
             if config.get_setting('window_type') == 0:
                 selection = ServerSkinWindow("DialogSelect.xml", config.get_runtime_path()).start(item, itemlist)

@@ -999,6 +999,12 @@ def mark_tvshow_as_updatable(item, silent=False):
         platformtools.itemlist_refresh()
 
 
+def delete_list(item):
+    # menu contestuale "Elimina lista" su una saga o un tag della libreria di Kodi (platformcode/contextmenu/saga.py)
+    from platformcode import xbmc_videolibrary
+    xbmc_videolibrary.rimuovi_cartella(item.dbtype, item.dbid, item.contentTitle)
+
+
 def delete(item):
     def delete_all(_item):
         for file in filetools.listdir(_item.path):

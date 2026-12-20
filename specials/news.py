@@ -217,9 +217,10 @@ def add_menu_items(item, itemlist):
 def novedades(item):
     logger.debug()
 
-    global list_newest
+    global list_newest, list_newest_tourl
     threads = []
     list_newest = []
+    list_newest_tourl = []
     start_time = time.time()
 
     mode = item.mode
@@ -309,6 +310,7 @@ def novedades(item):
 
                 time.sleep(0.5)
                 pendent = [a for a in threads if a.is_alive()]
+        salva_cache(item.extra)
         if mode == 'normal':
             mensaje = config.get_localized_string(60522) % (len(list_newest), time.time() - start_time)
             progreso.update(100, mensaje)
@@ -347,6 +349,19 @@ def novedades(item):
         return
 
 
+def salva_cache(categoria):
+    # la cache si scrive una volta sola, quando tutti i canali hanno finito: prima la scriveva ogni canale e,
+    # con i canali in parallelo, uno la leggeva mentre un altro la stava scrivendo (errore nel log)
+    try:
+        cache_node = jsontools.get_node_from_file('menu_cache_data.json', 'cached') if os.path.exists(menu_cache_path) else {}
+        cache_node[categoria] = list(list_newest_tourl)
+        jsontools.update_node(cache_node, 'menu_cache_data.json', "cached")
+    except:
+        logger.error("Cache delle novita' non salvata: " + categoria)
+        import traceback
+        logger.error(traceback.format_exc())
+
+
 def get_newest(channel_id, categoria):
     logger.debug("channel_id=" + channel_id + ", categoria=" + categoria)
 
@@ -372,22 +387,11 @@ def get_newest(channel_id, categoria):
         logger.debug("running channel " + modulo.__name__ + " " + modulo.__file__)
         list_result = modulo.newest(categoria)
         logger.debug("canal= %s %d resultados" % (channel_id, len(list_result)))
-        exist=False
-        if os.path.exists(menu_cache_path):
-            cache_node = jsontools.get_node_from_file('menu_cache_data.json', 'cached')
-            exist=True
-        else:
-            cache_node = {}
-        # logger.debug('cache node: %s' % cache_node)
         for item in list_result:
             # logger.debug("item="+item.tostring())
             item.channel = channel_id
             list_newest.append(item)
             list_newest_tourl.append(item.tourl())
-
-        cache_node[categoria] = list_newest_tourl
-
-        jsontools.update_node(cache_node, 'menu_cache_data.json', "cached")
 
     except:
         logger.error("No se pueden recuperar novedades de: " + channel_id)

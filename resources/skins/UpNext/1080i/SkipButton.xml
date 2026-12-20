@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Pulsante di Up Next 1.5.0 (service.upnext di im85288), licenza GPL-2.0-only. Il controllo 3010 e il pulsante -->
+<window>
+    <defaultcontrol always="true">3010</defaultcontrol>
+    <controls>
+        <control type="group">
+            <animation type="WindowOpen" reversible="false">
+                <effect type="fade" start="0" end="100" time="300" />
+            </animation>
+            <animation type="WindowClose" reversible="false">
+                <effect type="fade" start="100" end="0" time="300" />
+            </animation>
+            <right>60</right>
+            <bottom>90</bottom>
+            <width>340</width>
+            <height>64</height>
+            <control type="button" id="3010">
+                <label>$INFO[Window.Property(label)]</label>
+                <width>340</width>
+                <height>64</height>
+                <font>font30_title</font>
+                <textcolor>FFFFFFFF</textcolor>
+                <focusedcolor>FFFFFFFF</focusedcolor>
+                <shadowcolor>22000000</shadowcolor>
+                <aligny>center</aligny>
+                <align>center</align>
+                <!-- Fondo grigio semitrasparente come la finestra Predefinita di S4Me: si vede senza coprire il video -->
+                <texturefocus border="10" colordiffuse="88232323">upnext/button.png</texturefocus>
+                <texturenofocus border="10" colordiffuse="88232323">upnext/button.png</texturenofocus>
+                <pulseonselect>no</pulseonselect>
+            </control>
+        </control>
+    </controls>
+</window>

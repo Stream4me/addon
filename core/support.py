@@ -1602,7 +1602,9 @@ def thumb(item_itemlist_string=None, genre=False, live=False):
             item_itemlist_string.thumbnail = liveThumb(item_itemlist_string)
         return item_itemlist_string
 
-    icon_dict = {'movie':['film', 'movie', 'saghe'],
+    # 'italian' resta la prima voce: le altre parole del titolo (anime, film...) hanno la precedenza
+    icon_dict = {'italian':['ita', 'italiano'],
+                 'movie':['film', 'movie', 'saghe'],
                  'tvshow':['serie','tv','episodi','episodio','fiction', 'show', 'talent', 'reality'],
                  'documentary':['documentari','documentario', 'documentary', 'documentaristico'],
                  'teenager':['ragazzi','teenager', 'giovani', 'teen'],

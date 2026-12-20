@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- "Ancora qui?" nello stile compatto di S4Me: 3012 continua a guardare, 3013 annulla -->
+<window>
+    <defaultcontrol always="true">20</defaultcontrol>
+    <onload>Dialog.Close(fullscreeninfo,true)</onload>
+    <onload>Dialog.Close(videoosd,true)</onload>
+    <controls>
+        <control type="group">
+            <top>15</top>
+            <right>0</right>
+            <width>330</width>
+            <height>40</height>
+            <animation type="WindowOpen" reversible="false">
+                <effect type="fade" start="0" end="100" time="400" />
+                <effect type="slide" start="115,0" end="0,0" time="400" />
+            </animation>
+            <animation type="WindowClose" reversible="false">
+                <effect type="fade" start="100" end="0" time="300" />
+                <effect type="slide" start="0,0" end="115,0" time="300" />
+            </animation>
+            <control type="image">
+                <top>0</top>
+                <right>0</right>
+                <width>100%</width>
+                <height>100%</height>
+                <texture colordiffuse="80232323">white.png</texture>
+            </control>
+            <control type="grouplist" id="20">
+                <orientation>horizontal</orientation>
+                <top>0</top>
+                <right>20</right>
+                <height>40</height>
+                <itemgap>0</itemgap>
+                <align>right</align>
+                <control type="label">
+                    <label>[B]$ADDON[plugin.video.s4me 707391][/B]</label>
+                    <height>40</height>
+                    <width min="50">auto</width>
+                    <font>font30_title</font>
+                    <textcolor>FFFFFFFF</textcolor>
+                    <shadowcolor>22000000</shadowcolor>
+                    <aligny>center</aligny>
+                </control>
+                <control type="button" id="3012">
+                    <label>[B]$INFO[Player.TimeRemaining(secs),,][/B]</label>
+                    <height>40</height>
+                    <width>80</width>
+                    <font>font30_title</font>
+                    <textoffsetx>10</textoffsetx>
+                    <textcolor>80FFFFFF</textcolor>
+                    <focusedcolor>FFFFFFFF</focusedcolor>
+                    <selectedcolor>80FFFFFF</selectedcolor>
+                    <shadowcolor>22000000</shadowcolor>
+                    <aligny>center</aligny>
+                    <align>left</align>
+                    <texturefocus border="0" colordiffuse="FFFFFFFF">NextDialog/play.png</texturefocus>
+                    <texturenofocus border="0" colordiffuse="80FFFFFF">NextDialog/play.png</texturenofocus>
+                    <pulseonselect>no</pulseonselect>
+                </control>
+                <control type="button" id="3013">
+                    <label></label>
+                    <height>40</height>
+                    <width>40</width>
+                    <font>font30_title</font>
+                    <textoffsetx>30</textoffsetx>
+                    <textcolor>80FFFFFF</textcolor>
+                    <focusedcolor>FFFFFFFF</focusedcolor>
+                    <selectedcolor>80FFFFFF</selectedcolor>
+                    <shadowcolor>22000000</shadowcolor>
+                    <aligny>center</aligny>
+                    <align>center</align>
+                    <texturefocus border="10" colordiffuse="FFFFFFFF">NextDialog/close.png</texturefocus>
+                    <texturenofocus border="10" colordiffuse="80FFFFFF">NextDialog/close.png</texturenofocus>
+                    <pulseonselect>no</pulseonselect>
+                </control>
+            </control>
+        </control>
+    </controls>
+</window>

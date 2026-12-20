@@ -226,6 +226,10 @@ def get_nfo(item, search_groups=False):
 
         return info_nfo
     else:
+        # senza indirizzo Kodi indovina la serie dal nome della cartella (Dark diventava Dark Shadows): lo si ricava dall'id
+        if item.infoLabels and not item.infoLabels.get('url_scraper') and item.infoLabels.get('tmdb_id'):
+            tipo = 'movie' if item.contentType == 'movie' or item.infoLabels.get('mediatype') == 'movie' else 'tv'
+            item.infoLabels['url_scraper'] = ['https://www.themoviedb.org/%s/%s' % (tipo, item.infoLabels['tmdb_id'])]
         try: return scraper.get_nfo(item)
         except:
             if item.contentType == "movie": scraper_actual = ['tmdb'][config.get_setting("scraper_movies", "videolibrary")]

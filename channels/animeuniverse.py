@@ -91,8 +91,14 @@ def peliculas(item):
     def itemlistHook(itemlist):
         if len(itemlist) == int(perpage):
             item.pag += 1
-            itemlist.append(item.clone(title=support.typo(support.config.get_localized_string(30992), 'color std bold'), action='peliculas'))
+            support.nextPage(itemlist, item, function_or_level='peliculas')
         return itemlist
+
+    def fullItemlistHook(itemlist):
+        from channels import tmdb_anime
+        tmdb_anime.schede_film(itemlist)
+        return itemlist
+
     return locals()
 
 

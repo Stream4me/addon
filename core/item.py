@@ -68,7 +68,9 @@ class InfoLabels(dict):
         elif key == 'code':
             code = []
             # Add imdb_id to the code list
-            if 'imdb_id' in list(super(InfoLabels, self).keys()) and super(InfoLabels, self).__getitem__('imdb_id'):
+            # imdb_id "None" (titoli senza codice IMDb) non vale: finiva nel nome della cartella e film diversi si univano
+            if 'imdb_id' in list(super(InfoLabels, self).keys()) and super(InfoLabels, self).__getitem__('imdb_id') \
+                    and str(super(InfoLabels, self).__getitem__('imdb_id')) != 'None':
                 code.append(super(InfoLabels, self).__getitem__('imdb_id'))
 
             # Complete with the rest of the codes

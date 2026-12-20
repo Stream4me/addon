@@ -362,6 +362,12 @@ class AddonMonitor(xbmc.Monitor):
     def onSettingsChanged(self):
         logger.debug('settings changed')
         settings_post = config.get_all_settings_addon()
+        # al cambio di skin (e in altri momenti) Kodi riscrive le impostazioni e una lettura fatta in quel momento puo'
+        # non avere le cartelle: sembrava che fossero cambiate, la sorgente dei download veniva tolta e ricreata e si
+        # provava a spostare la videoteca. Senza le due cartelle la lettura non vale e si aspetta la prossima
+        if settings_post and not (settings_post.get('videolibrarypath') and settings_post.get('downloadpath')):
+            logger.info('Impostazioni lette senza le cartelle (Kodi le sta riscrivendo): ignorate')
+            return
         # sometimes kodi randomly return default settings (rare but happens), this if try to workaround this
         if settings_post and settings_post.get('show_once', True):
 
@@ -447,6 +453,30 @@ class AddonMonitor(xbmc.Monitor):
             xbmc_videolibrary.set_watched_on_addon(data)
             logger.debug('AGGIORNO')
 
+    def onScanStarted(self, database):
+        # titoli nella libreria di Kodi prima della scansione: se era vuota la Home va ricaricata (vedi il ciclo)
+        self.libreria_prima = None
+        if database == 'video' and config.get_setting('videolibrary_kodi'):
+            try:
+                self.libreria_prima = xbmc_videolibrary.libreria_con_titoli()
+            except Exception:
+                logger.error(traceback.format_exc())
+
+    def onScanFinished(self, database):
+        # la Home se la libreria era vuota, poi la sincronizzazione con Trakt (impostazione spenta di default)
+        if database == 'video':
+            try:
+                if xbmc_videolibrary.home_da_ricaricare(getattr(self, 'libreria_prima', None)):
+                    self.home_da_ricaricare = True
+            except Exception:
+                logger.error(traceback.format_exc())
+        if database == 'video' and config.get_setting('trakt_sync'):
+            try:
+                from core import trakt_kodisync
+                trakt_kodisync.after_scan()
+            except Exception:
+                logger.error(traceback.format_exc())
+
     def onScreensaverActivated(self):
         logger.debug('screensaver activated, un-scheduling screen-on jobs')
         schedule.clear('screenOn')
@@ -498,6 +528,13 @@ if __name__ == "__main__":
 
     # Test if all the required directories are created
     config.verify_directories_created()
+
+    try:
+        # nomi delle scelte mostrati dai pulsanti "Tipi di vista" e "Finestra di Ancora qui?"
+        from platformcode import xbmc_videolibrary
+        xbmc_videolibrary.aggiorna_nomi_finestre()
+    except Exception:
+        logger.error(traceback.format_exc())
 
     # impostazione nascosta: la cartella di FlareSolverr nelle impostazioni si vede solo dove si puo scaricare
     try:
@@ -571,6 +608,7 @@ if __name__ == "__main__":
     run_threaded(test_conn, (True, not config.get_setting('resolver_dns'), True, [], [], True))
 
     monitor = AddonMonitor()
+    calmo = 0
 
     # mark as stopped all downloads (if we are here, probably kodi just started)
     from specials.downloads import stop_all
@@ -596,8 +634,18 @@ if __name__ == "__main__":
             logger.debug(threading.enumerate())
             break
 
+        # Home costruita con la libreria vuota: si ricarica la skin dopo 5 secondi di fila senza lavoro, finestre o video
+        if getattr(monitor, 'home_da_ricaricare', False):
+            calmo = calmo + 1 if xbmc_videolibrary.home_ricaricabile() else 0
+            if calmo >= 5:
+                monitor.home_da_ricaricare, calmo = False, 0
+                logger.info('Videoteca: la libreria di Kodi non e piu vuota, si ricarica la Home')
+                xbmc.executebuiltin('ReloadSkin()')
+
         if monitor.waitForAbort(1): # every second
             logger.debug('S4Me service EXIT')
+            # icone dei generi in italiano nella Home di Kodi, dal prossimo avvio
+            xbmc_videolibrary.icone_generi_italiano()
             try:
                 from core import flaresolverr_pc
                 flaresolverr_pc.stop_ours()

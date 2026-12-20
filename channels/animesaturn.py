@@ -181,23 +181,34 @@ def newest(categoria):
 def peliculas(item):
     anime = True
     action = 'check'
+    deflang = 'Sub-ITA'        # il sito scrive (ITA) solo sui doppiati
     data = item.data if item.data else get_data(item.url)
 
     patron = r'<a href="(?P<url>/anime/[^"]+)" class="ac group">\s*'
     patron += r'<div class="ac__poster">\s*'
     patron += r'<img src="(?P<thumb>[^"]+)"\s+alt="[^"]*"'
     patron += r'.*?</div>\s*<div class="ac__caption">\s*'
-    patron += r'<h3 class="ac__title">(?P<title>[^<]+)</h3>\s*'
+    patron += r'<h3 class="ac__title">(?P<title>[^<]+?)\s*(?:\((?P<lang>ITA)\))?\s*</h3>\s*'
     patron += r'<p class="ac__sub">(?P<sub>[^<]+)</p>'
 
     next_page = support.match(data, patron=r'href="(?P<url>[^"]+)"[^>]*rel="next"').match
 
+    def itemHook(it):
+        # il sito non scrive piu "movie" nell'elenco ("26 Agosto 2016 &middot; 1 ep"): anche le voci da un solo episodio
+        # possono essere film. schede_film le conferma solo con gli id del sito o con un film TMDB uscito negli
+        # stessi giorni, quindi un OAV da un episodio resta com'e
+        sub = str(it.sub).lower()
+        it.film = 'movie' in sub or bool(re.search(r'(?<!\d)1\s*ep\b', sub))
+        return it
+
+    def fullItemlistHook(itemlist):
+        from channels import tmdb_anime
+        tmdb_anime.schede_film(itemlist, lambda it: _id_sito(get_data(it.url)), lambda it: get_data(it.url))
+        return itemlist
+
     def itemlistHook(itemlist):
         if next_page:
-            itemlist.append(item.clone(
-                title=support.typo(support.config.get_localized_string(30992), 'color std bold'),
-                url=_abs(next_page), action='peliculas', args=item.args,
-                thumbnail=support.thumb()))
+            support.nextPage(itemlist, item, function_or_level='peliculas', next_page=_abs(next_page))
         return itemlist
     return locals()
 
@@ -209,7 +220,65 @@ def episodios(item):
     data = item.data if item.data else get_data(item.url)
     patron = (r'<a href="(?P<url>/episode/[^"]+)" class="ep-tile"'
               r'[^>]*title="Episodio (?P<episode>\d+)"')
+
+    from channels import tmdb_anime
+    videoteca = item.senza_titoli or tmdb_anime.dalla_videoteca(item)
+
+    def itemHook(it):
+        it.number = _numero(it.url)
+        it.elenco_anime = True
+        return it
+
+    def fullItemlistHook(itemlist):
+        # titoli e numeri di TMDB, dagli id AniList e MyAnimeList della pagina
+        if not videoteca and item.contentType != 'movie' and not _rinumerato(item):
+            _numera(item, [e for e in itemlist if e.action == 'findvideos'], data)
+        return itemlist
     return locals()
+
+
+def _numero(url):
+    m = re.search(r'/ep-(\d+)/?$', url or '')
+    return m.group(1) if m else ''
+
+
+def _pagina_anime(url):
+    return _abs(re.sub(r'/ep-\d+/?$', '', _to_player_path(url)))
+
+
+def _id_sito(pagina):
+    return (support.match(pagina, patron=r'anilist\.co/anime/(\d+)').match,
+            support.match(pagina, patron=r'myanimelist\.net/anime/(\d+)').match)
+
+
+def _numera(item, elementi, pagina, ultimo=None):
+    from channels import tmdb_anime
+    anilist, mal = _id_sito(pagina)
+    tmdb_anime.numera([(e, e.number) for e in elementi], anilist, mal, ultimo)
+
+
+def _rinumerato(item):
+    # l'utente ha rinumerato la serie a mano: restano i suoi numeri
+    from platformcode import autorenumber
+    return bool(autorenumber.load(item).get((item.fulltitle or '').strip(), {}).get('episodes'))
+
+
+def episodio_successivo(item):
+    # chiamata da platformcode/next_episode.py: ogni episodio ha il suo indirizzo, si prende quello dopo nell'elenco
+    from channels import tmdb_anime
+    pagina = get_data(_pagina_anime(item.url))
+    serie = tmdb_anime.serie_da(item, _pagina_anime(item.url))
+    serie.data = pagina
+    elenco = tmdb_anime.tutti_episodi(episodios, serie)
+    numeri = [e.number for e in elenco]
+    corrente = _numero(item.url)
+    if corrente not in numeri or numeri.index(corrente) + 1 >= len(elenco):
+        return None
+    prossimo = elenco[numeri.index(corrente) + 1]
+    _numera(serie, [prossimo], pagina, tmdb_anime.ultimo_numero(elenco))
+    successivo = tmdb_anime.successivo(item, prossimo)
+    successivo.__dict__.pop('data', None)
+    return successivo
 
 
 def check(item):
@@ -222,20 +291,52 @@ def check(item):
         data,
         patron=r'<span class="text-ink-dim text-xs uppercase tracking-wider">'
                r'Episodi</span>\s*<span class="font-medium">(\d+)</span>').match
+    item.data = data
     if tipo in ('Movie', 'Special') or (neps and int(neps) == 1):
+        if item.infoLabels.get('mediatype') == 'tvshow':
+            # la scheda era stata cercata tra le serie: quegli id non sono del film
+            for chiave in ('tmdb_id', 'imdb_id', 'tvdb_id'):
+                item.infoLabels.pop(chiave, None)
+        for chiave in ('season', 'episode', 'tvshowtitle'):
+            item.infoLabels.pop(chiave, None)
         item.contentType = 'movie'
+        item.contentTitle = item.fulltitle
+        # film in un solo video: si va subito ai server, senza l'elenco con la sola voce "1"
+        if len(_video(data)) == 1:
+            return findvideos(item)
     else:
         item.contentType = 'tvshow'
-    item.data = data
     return episodios(item)
+
+
+def _video(pagina):
+    return support.match(pagina, patron=r'<a href="(/episode/[^"]+)"\s+class="ep-tile"').matches
 
 
 def findvideos(item):
     support.info()
     itemlist = []
 
-    player_url = _abs(_to_player_path(item.url))
-    html = get_data(player_url)
+    from channels import tmdb_anime
+    from platformcode import next_episode
+    if not tmdb_anime.dalla_videoteca(item):
+        item.number = _numero(item.url)
+        if item.contentType == 'movie':
+            tmdb_anime.id_film(item, *_id_sito(get_data(_pagina_anime(item.url))))
+        else:
+            if item.number and not item.elenco_anime and not item.auto_next:
+                _numera(item, [item], get_data(_pagina_anime(item.url)))
+            tmdb_anime.numeri_sito(item)
+            next_episode.registra(item)  # per la finestra dell'episodio successivo
+
+    indirizzo = item.url
+    pagina = item.__dict__.pop('data', '')    # la pagina non deve finire negli indirizzi delle voci
+    if item.contentType == 'movie' and '/episode/' not in indirizzo:
+        # aperto dalla scheda: l'indirizzo resta quello della scheda (serve alla videoteca), il video e nella pagina
+        video = _video(pagina or get_data(indirizzo))
+        if video:
+            indirizzo = video[0]
+    html = get_data(_abs(_to_player_path(indirizzo)))
 
     data = _parse_watch_page_data(html)
     if not data:
@@ -252,6 +353,7 @@ def findvideos(item):
         itemlist.append(item.clone(
             action='play',
             title=name,
+            serverName=name,
             url=link,
             server='directo',
             server_id=server_id))
@@ -262,11 +364,27 @@ def findvideos(item):
             itemlist.append(item.clone(
                 action='play',
                 title='AnimeSaturn',
+                serverName='AnimeSaturn',
                 url=initial,
                 server='directo',
                 server_id='serverstock'))
 
-    return itemlist
+    # la scritta si vede solo nella finestra dei server (con uno solo parte subito). Il file vero si conosce solo
+    # aprendo il player: basta il primo, la puntata e la stessa per tutti
+    if len(itemlist) > 1:
+        try:
+            lingua = tmdb_anime.lingua_file(_resolve_saturn_embed(itemlist[0].url))
+        except Exception as e:
+            logger.error('[animesaturn] lingua non letta: {}'.format(e))
+            lingua = ''
+        if lingua:
+            item.contentLanguage = lingua    # support.server copia la lingua dall'item
+            for voce in itemlist:
+                voce.extraInfo = voce.contentLanguage = lingua
+
+    # CheckLinks escluso: il link vero si ricava solo in play(). referer=None e non False: con False platformtools
+    # scrive quel valore negli header comuni e tutte le richieste successive falliscono
+    return support.server(item, itemlist=itemlist, CheckLinks=False, referer=None)
 
 
 def play(item):
