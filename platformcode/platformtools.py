@@ -370,6 +370,8 @@ def render_items(itemlist, parent_item):
         # o con la ripresa da Trakt
         if not item.folder:
             set_resume_point(listitem, item)
+            if is_watched_local(item):                       # video senza TMDB gia visto: la spunta di Kodi
+                item.infoLabels['playcount'] = 1
         elif resume_status_icons():
             set_show_progress(listitem, item)
 
@@ -1841,9 +1843,43 @@ def install_widevine():
         helper.check_inputstream()
 
 
+def local_resume_key(item):
+    """
+    Chiave del punto di visione per i video senza TMDB (programmi di RaiPlay, Mediaset Infinity...). La mette il canale
+    in item.resume_id, solo sui video on demand: le dirette non ne hanno. Con un tmdb_id vale sempre quello.
+    """
+    if not item.resume_id or (item.infoLabels and item.infoLabels.get('tmdb_id')):
+        return ''
+    return str(item.resume_id)
+
+
+def get_local_resume(key):
+    # {'time': secondi, 'total': durata, 'watched': 1, 'date': quando} della tabella resume_local
+    from core import db
+    try:
+        entry = db['resume_local'].get(key)
+        return dict(entry) if type(entry) == dict else {}
+    except Exception:
+        import traceback
+        logger.error(traceback.format_exc())
+        return {}
+
+
+def is_watched_local(item):
+    key = local_resume_key(item)
+    return bool(key and get_local_resume(key).get('watched'))
+
+
 def get_played_time(item):
     logger.debug()
     from core import db
+
+    key = local_resume_key(item)
+    if key:
+        try:
+            return float(get_local_resume(key).get('time') or 0)
+        except (TypeError, ValueError):
+            return 0
 
     played_time = 0
     if not item.infoLabels:
@@ -1895,6 +1931,12 @@ def get_duration(item):
         duration = float(info.get('duration') or 0)
     except (TypeError, ValueError):
         duration = 0
+    key = local_resume_key(item)
+    if duration <= 0 and key:                                # senza TMDB: la durata letta dal player all'ultima visione
+        try:
+            return float(get_local_resume(key).get('total') or 0)
+        except (TypeError, ValueError):
+            return 0
     ID = info.get('tmdb_id')
     if duration > 0 or not ID:
         return duration
@@ -1972,6 +2014,25 @@ def set_played_time(item):
     from core import db
 
     played_time = item.played_time
+
+    key = local_resume_key(item)
+    if key:
+        # tabella a parte: viewed e viewed_time sono per id TMDB e li usa anche la sincronizzazione con Trakt
+        try:
+            entry = get_local_resume(key)
+            entry['time'] = float(played_time or 0)
+            if item.total_time:
+                entry['total'] = float(item.total_time)
+            if item.playcount:
+                entry['watched'] = 1                         # resta visto anche se lo si riguarda a meta
+            entry['date'] = time.time()
+            db['resume_local'][key] = entry
+        except Exception:
+            import traceback
+            logger.error(traceback.format_exc())
+        db.close()
+        return
+
     if not item.infoLabels:
         return
 
