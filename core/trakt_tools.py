@@ -2660,7 +2660,8 @@ def my_calendar(path='/calendars/my/shows', days=CALENDAR_DAYS, day=None):
 
 
 # ---------- Dati di visione: eliminare, salvare e ripristinare ----------
-# Punti locali: tabelle viewed e viewed_time di db.sqlite. Dati di Trakt salvati qui: trakt_sync.json e la lista
+# Punti locali: tabelle viewed e viewed_time di db.sqlite, piu resume_local per i video senza TMDB (RaiPlay,
+# Mediaset...). Dati di Trakt salvati qui: trakt_sync.json e la lista
 # salvata per il ridisegno. L'accesso a Trakt (trakt_data.json) non si tocca mai.
 
 WATCH_BACKUP_VERSION = 1
@@ -2674,7 +2675,7 @@ def _local_tables():
 def count_local_points():
     db, viewed, times = _local_tables()
     try:
-        return len(viewed)
+        return len(viewed) + len(db['resume_local'])
     finally:
         db.close()
 
@@ -2683,9 +2684,11 @@ def clear_local_points():
     # punti di ripresa salvati da S4Me su questo dispositivo
     db, viewed, times = _local_tables()
     try:
-        removed = len(viewed)
+        local = db['resume_local']
+        removed = len(viewed) + len(local)
         viewed.clear()
         times.clear()
+        local.clear()
         return removed
     finally:
         db.close()
@@ -2715,6 +2718,7 @@ def export_watch_data(folder):
         data = {'s4me_watch_backup': WATCH_BACKUP_VERSION, 'created': int(time.time()),
                 'viewed': dict((k, viewed[k]) for k in viewed.keys()),
                 'viewed_time': dict((k, times[k]) for k in times.keys()),
+                'resume_local': dict((k, db['resume_local'][k]) for k in db['resume_local'].keys()),
                 'trakt': _load_node()}
     finally:
         db.close()
@@ -2738,7 +2742,10 @@ def import_watch_data(path):
         return None
     viewed_data = data.get('viewed') or {}
     times_data = data.get('viewed_time') or {}
-    if not isinstance(viewed_data, dict) or not isinstance(times_data, dict):
+    # una copia fatta prima di resume_local non lo contiene: in quel caso quei punti restano come sono
+    local_data = data.get('resume_local')
+    if not isinstance(viewed_data, dict) or not isinstance(times_data, dict) \
+            or (local_data is not None and not isinstance(local_data, dict)):
         return None
     db, viewed, times = _local_tables()
     try:
@@ -2748,6 +2755,11 @@ def import_watch_data(path):
             viewed[k] = v
         for k, v in times_data.items():
             times[k] = v
+        if local_data is not None:
+            local = db['resume_local']
+            local.clear()
+            for k, v in local_data.items():
+                local[k] = v
     finally:
         db.close()
     node = data.get('trakt')
@@ -2761,4 +2773,4 @@ def import_watch_data(path):
                     os.remove(_listing_path())
             except Exception:
                 pass
-    return len(viewed_data)
+    return len(viewed_data) + len(local_data or {})
