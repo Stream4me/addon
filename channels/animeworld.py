@@ -6,6 +6,7 @@
 
 from core import httptools, support, config, jsontools
 import re
+import time
 
 host = support.config.get_channel_url()
 __channel__ = 'animeworld'
@@ -79,6 +80,11 @@ def submenu(item):
     def itemHook(item):
         item.url = '{}/filter?{}={}&{}{}'.format(host, item.name, item.value, item.args, ('&sort=' if item.name != 'sort' else ''))
         return item
+    def itemlistHook(itemlist):
+        # il sito non ha titoli doppiati di tipo Music: in ITA la voce darebbe un elenco vuoto
+        if 'dub=1' in (item.args or ''):
+            itemlist = [i for i in itemlist if not (i.name == 'type' and i.value == '5')]
+        return itemlist
     return locals()
 
 
@@ -132,16 +138,25 @@ def peliculas(item):
 
         def fullItemlistHook(itemlist):
             # i siti scrivono la nuova stagione con un numero ("Hell's Paradise 2", "Mob Psycho 100 II"): se TMDB
-            # non trova la serie con il titolo intero, riprova senza il numero. Gira dopo TMDB, i titoli gia trovati
-            # non si toccano
+            # non trova la serie con il titolo intero, riprova senza il numero. Gira dopo TMDB
             from core import tmdb
             romani = ['II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X']
             for it in itemlist:
-                if it.contentType != 'tvshow' or it.infoLabels.get('tmdb_id'):
+                # le voci del sito sono 'undefined': conta la scheda TMDB, se c'e
+                if it.contentType != 'tvshow' and it.infoLabels.get('mediatype') != 'tvshow':
                     continue
-                numero = support.match(it.contentSerieName, patron=r'^(.+?)\s+(\d{1,2}|[IVX]+)$').match
+                nome = it.fulltitle or it.contentSerieName    # il nome cercato puo essere gia tagliato al trattino
+                numero = support.match(nome, patron=r'^(.+?)\s+(\d{1,2}|[IVX]+)$').match
                 if not numero or not (numero[1] in romani or numero[1].isdigit() and 2 <= int(numero[1]) <= 20):
                     continue
+                # gia trovata: vale solo se la scheda contiene il titolo del sito. Senza risultati TMDB taglia il
+                # titolo al trattino ("Shangri-La Frontier 3" diventa "Shangri") e trova un'altra serie
+                if it.infoLabels.get('tmdb_id'):
+                    nomi = ' '.join([it.infoLabels.get('title') or '', it.infoLabels.get('originaltitle') or '']).lower()
+                    if numero[0].lower() in nomi:
+                        continue
+                    # scheda sbagliata: via, meglio nessuna
+                    it.infoLabels = {'mediatype': 'tvshow', 'tvshowtitle': nome, 'title': nome}
                 prova = it.clone(contentSerieName=numero[0])
                 tmdb.set_infoLabels_item(prova, True)
                 if prova.infoLabels.get('tmdb_id'):
@@ -158,12 +173,23 @@ def peliculas(item):
                 from channels import tmdb_anime
                 from concurrent import futures
                 def da_tabella(it):
-                    try:
-                        pagina = get_data(it)
-                    except Exception:
+                    # gli id AniList e MyAnimeList di una pagina non cambiano: si leggono una volta sola. Una
+                    # pagina senza id si rilegge dopo FILM_RIPROVA (il sito puo aggiungerli)
+                    noto = tmdb_anime._noti().get('ids:' + it.url)
+                    if isinstance(noto, list):
+                        anilist, mal = noto
+                    elif isinstance(noto, float) and time.time() - noto < tmdb_anime.FILM_RIPROVA:
                         return
-                    anilist = support.match(pagina, patron=r'anilist\.co/anime/(\d+)').match
-                    mal = support.match(pagina, patron=r'myanimelist\.net/anime/(\d+)').match
+                    else:
+                        try:
+                            pagina = get_data(it)
+                        except Exception:
+                            return
+                        if not pagina:
+                            return
+                        anilist = support.match(pagina, patron=r'anilist\.co/anime/(\d+)').match
+                        mal = support.match(pagina, patron=r'myanimelist\.net/anime/(\d+)').match
+                        tmdb_anime._ricorda('ids:' + it.url, [anilist, mal] if anilist or mal else time.time())
                     if tmdb_anime.speciale(anilist, mal):
                         tmdb_anime.scheda_speciale(it, mal)
                         return
@@ -314,7 +340,10 @@ def findvideos(item):
                 itemlist.append(item.clone(action="play", title=title, url=mp4_url, server='directo',
                                            extraInfo=tmdb_anime.lingua_file(mp4_url)))
             else:
-                urls.append(epurl)
+                # server esterni (Music: YouTube): l'indirizzo vero lo da l'api del sito
+                esterno = support.match(host + '/api/episode/info?id=' + epID + '&alt=0', headers=headers,
+                                        patron=r'"grabber"\s*:\s*"([^"]+)"').match
+                urls.append(esterno.replace('\\/', '/') if esterno.startswith('http') else epurl)
     if not videoteca:
         tmdb_anime.numeri_sito(item)
         next_episode.registra(item)  # per la finestra dell'episodio successivo

@@ -26,7 +26,9 @@ OPTIONS = ('on_update', 'add_movies', 'clean_movies', 'to_trakt_movies', 'to_kod
 
 def opt(name):
     # con l'interruttore generale spento ogni voce vale spenta, anche se era stata accesa
-    return bool(config.get_setting('trakt_ks_enabled')) and bool(config.get_setting('trakt_ks_' + name))
+    # spenta anche con "Abilita Trakt S4Me" spento
+    return bool(config.get_setting('trakt_sync')) and bool(config.get_setting('trakt_ks_enabled')) \
+        and bool(config.get_setting('trakt_ks_' + name))
 
 
 def any_enabled():
