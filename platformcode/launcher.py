@@ -210,6 +210,16 @@ def run(item=None):
             except Exception as e:
                 platformtools.dialog_notification("FlareSolverr", "Errore: " + str(e), time=4000, sound=False)
 
+        # FlareSolverr: controllo degli aggiornamenti. Le impostazioni si chiudono con OK (con Annulla si perderebbero
+        # le scelte appena fatte): aperte, Kodi ignorerebbe la scrittura della versione a destra della riga
+        elif item.action == "s4me_update_flaresolverr":
+            try:
+                from core import flaresolverr_pc, trakt_tools
+                trakt_tools._close_settings_dialog()
+                flaresolverr_pc.update_from_settings()
+            except Exception as e:
+                platformtools.dialog_notification("FlareSolverr", "Errore: " + str(e), time=4000, sound=False)
+
         # S4Me Assistant: scarica e installa l'APK
         elif item.action == "s4me_download_apk":
             import xbmc
