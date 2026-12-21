@@ -1009,9 +1009,7 @@ def scheda_speciale(it, mal=None):
             return
         it.thumbnail = prova.thumbnail or it.thumbnail
         it.fanart = prova.fanart or it.fanart
-        trama = prova.infoLabels.get('plot')
-        if trama and not (prova.infoLabels.get('plot_inglese') and it.infoLabels.get('plot')):
-            it.infoLabels['plot'] = trama
+        it.infoLabels['plot'] = prova.infoLabels.get('plot') or ''    # TMDB: italiano, inglese o nessuna
     except Exception:
         logger.error('anime: scheda dello special non letta\n%s' % traceback.format_exc())
 
@@ -1037,8 +1035,6 @@ def _scheda_elenco(it, ids):
             return
         prova = support.Item(contentType='movie', contentTitle=_titolo_sito(it))
         prova.infoLabels['tmdb_id'] = noto
-        if it.infoLabels.get('plot') and not it.infoLabels.get('plot_inglese'):
-            prova.infoLabels['plot'] = it.infoLabels['plot']    # resta se TMDB non l'ha in italiano
         tmdb.set_infoLabels_item(prova, True)
         if not prova.infoLabels.get('title'):
             return
@@ -1139,51 +1135,9 @@ def _per_numero(film):
             _scheda_elenco(it, None)
 
 
-def _trama_pagina(pagina):
-    # la trama scritta nella pagina del sito: sotto o accanto a "Trama", oppure nel riquadro della descrizione
-    pagina = re.sub(r'(?is)<(script|style)\b.*?</\1>|<!--.*?-->|<meta\b[^>]*>', ' ', pagina or '')
-    inizi = [m.end() for m in re.finditer(r'(?i)>\s*trama\s*:?\s*(?=<)|\btrama\s*:', pagina)]
-    inizi += [m.end() for m in re.finditer(r'(?i)<div[^>]+class="desc"[^>]*>', pagina)]
-    for inizio in inizi:
-        pezzo = re.sub(r'(?i)</(?:p|div|li|h\d)>|<br\s*/?>\s*<br\s*/?>', '\n', pagina[inizio:inizio + 4000])
-        for riga in re.sub(r'<[^>]*>', '', pezzo).split('\n'):
-            riga = ' '.join(unescape(riga).split()).lstrip(u' :-\u2013')
-            if len(riga) >= 60:
-                return riga
-    return ''
-
-
-def _trama_sito(it, pagina):
-    try:
-        if it.__dict__.get('trama_sito'):    # gia letta nell'elenco del sito
-            it.infoLabels['plot'] = it.trama_sito
-            it.infoLabels.pop('plot_inglese', None)
-            return
-        chiave = 'trama:' + it.url
-        nota = _noti().get(chiave)
-        if isinstance(nota, float) and time.time() - nota < FILM_RIPROVA:
-            return
-        if not nota or isinstance(nota, float):
-            data = pagina(it) if pagina else httptools.downloadpage(it.url).data
-            if not data:
-                return
-            nota = _trama_pagina(data)
-            _ricorda(chiave, nota or time.time())
-        _prova('trama del sito per %s: %s', it.url, 'trovata' if nota else 'non trovata')
-        if nota:
-            it.infoLabels['plot'] = nota
-            it.infoLabels.pop('plot_inglese', None)
-    except Exception:
-        logger.error('anime: trama del sito non letta\n%s' % traceback.format_exc())
-
-
 def trame(itemlist, pagina=None):
-    # dove TMDB non ha la trama, o solo quella inglese, si tiene la locandina TMDB e si prende la trama del sito
-    senza = [it for it in itemlist if it.url and it.action in ['check', 'findvideos', 'episodios']
-             and (it.infoLabels.get('plot_inglese') or not it.infoLabels.get('plot'))]
-    if senza:
-        with futures.ThreadPoolExecutor(max_workers=3) as gruppo:
-            list(gruppo.map(lambda it: _trama_sito(it, pagina), senza))
+    # con la scheda TMDB la trama e la sua: in italiano, se manca in inglese, altrimenti nessuna. La trama del sito
+    # non la sostituisce piu
     for it in itemlist:
         it.__dict__.pop('trama_sito', None)    # non deve finire negli indirizzi delle voci
 
@@ -1249,6 +1203,15 @@ def _scheda_propria(it, ids):
 
 
 def schede_film(itemlist, ids=None, pagina=None):
+    try:
+        _schede_film(itemlist, ids, pagina)
+    finally:
+        # niente durata negli elenchi dei titoli, come nel canale TMDb
+        for it in itemlist:
+            it.infoLabels.pop('duration', None)
+
+
+def _schede_film(itemlist, ids=None, pagina=None):
     # trama e locandina TMDB ai film degli elenchi che la ricerca per titolo non trova. `ids` legge dal sito gli id
     # (AniList, MyAnimeList) di una voce, se il sito li ha
     if not config.get_setting('tmdb_active'):

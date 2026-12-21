@@ -411,6 +411,9 @@ class AddonMonitor(xbmc.Monitor):
                     config.set_setting('elementum_on_seed', False)
             if self.settings_pre.get("shortcut_key", '') != settings_post.get("shortcut_key", ''):
                 xbmc.executebuiltin('Action(reloadkeymaps)')
+            # "Predefinito" svuota i nomi dei tipi di vista (il valore resta): si riscrivono
+            if not settings_post.get('next_ep_type_nome') or not settings_post.get('next_ep_still_nome'):
+                xbmc_videolibrary.aggiorna_nomi_finestre()
             if self.settings_pre.get('downloadenabled') != settings_post.get('downloadenabled'):
                 platformtools.itemlist_refresh()
 

@@ -6976,3 +6976,11 @@ msgstr "In \"%s\" non ci sono titoli della videoteca di S4Me."
 msgctxt "#707544"
 msgid "%d titles of \"%s\" deleted"
 msgstr "%d titoli di \"%s\" eliminati"
+
+msgctxt "#707545"
+msgid "Enable Trakt S4Me"
+msgstr "Abilita Trakt S4Me"
+
+msgctxt "#707546"
+msgid "With script.trakt enabled, scrobble and resume are handled by it"
+msgstr "Con script.trakt attivo, scrobble e ripresa li gestisce lui"
