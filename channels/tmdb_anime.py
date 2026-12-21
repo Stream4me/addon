@@ -839,8 +839,7 @@ def _scrivi(item, tmdb_id, stagione, episodio, nome, dati):
                  'title': nome})
     if dati.get('overview'):
         info['plot'] = item.plot = dati['overview']
-    if dati.get('runtime'):
-        info['duration'] = int(dati['runtime']) * 60
+    # niente durata negli elenchi degli episodi, come per i titoli: l'icona da finire la chiede a TMDB (get_duration)
     item.immagine_episodio = (IMMAGINI + dati['still_path']) if dati.get('still_path') else ''
     item.title = support.typo('%dx%02d: %s' % (stagione, episodio, nome), 'bold')
 
