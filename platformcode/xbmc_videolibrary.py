@@ -198,7 +198,21 @@ def mark_auto_as_watched(item):
                 and not chiusura.abortRequested():
             xbmc.sleep(100)
 
-        if (marked and total_time < 20) or not marked:
+        # video di meno di 20 secondi (contenuti finti di alcuni server): la scelta dei server si ripropone sempre.
+        # altrimenti si ripropone solo se lo stop arriva entro i secondi di visione scelti nelle impostazioni (Riproduzione, 0 = sempre fino al visto),
+        # cosi si valuta la qualita e si cambia server; dopo, lo stop torna al canale
+        prima_del_visto = (marked and total_time < 20) or not marked
+        riproponi = prima_del_visto
+        if riproponi and not (total_time and total_time < 20):
+            try:
+                secondi = int(config.get_setting('server_dopo_stop_secondi', default=0))
+            except Exception:
+                secondi = 0
+            # 0: fino alla soglia di visto, come prima
+            if secondi > 0 and actual_time > secondi:
+                riproponi = False
+                logger.info('stop a %d secondi, oltre %d: niente scelta dei server' % (actual_time, secondi))
+        if prima_del_visto:
             # un video non partito, o fermato nei primi secondi, non deve cancellare il punto gia salvato
             if actual_time > 5:
                 platformtools.set_played_time(item.clone(played_time=actual_time))
@@ -211,8 +225,9 @@ def mark_auto_as_watched(item):
                     trakt_extra.prompt_for_item(item)
                 except Exception:
                     logger.error(traceback.format_exc())
-            item.disableAutoplay=True
-            platformtools.serverWindow(item, itemlist)
+            if riproponi:
+                item.disableAutoplay=True
+                platformtools.serverWindow(item, itemlist)
 
         if next_episode and next_episode.next_ep and config.get_setting('next_ep') < 3:
             from platformcode.launcher import run
