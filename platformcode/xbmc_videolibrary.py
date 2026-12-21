@@ -135,6 +135,7 @@ def mark_auto_as_watched(item):
                 item.playcount = 1
                 marked = True
                 item.played_time = 0
+                item.total_time = total_time
                 platformtools.set_played_time(item)
                 ripresa_su_kodi(item, 0, total_time)
                 if item.options['strm'] : sync = True
@@ -215,7 +216,7 @@ def mark_auto_as_watched(item):
         if prima_del_visto:
             # un video non partito, o fermato nei primi secondi, non deve cancellare il punto gia salvato
             if actual_time > 5:
-                platformtools.set_played_time(item.clone(played_time=actual_time))
+                platformtools.set_played_time(item.clone(played_time=actual_time, total_time=total_time))
             if not marked:
                 ripresa_su_kodi(item, actual_time, total_time)
             elif config.get_setting('trakt_sync') and not (next_episode and next_episode.next_ep):
