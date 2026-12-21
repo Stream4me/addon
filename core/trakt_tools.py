@@ -335,14 +335,25 @@ def _settings_open():
 
 def _close_settings_dialog():
     # Con le impostazioni aperte Kodi ignora le scritture delle impostazioni: il nome dell'account non si salverebbe.
-    # Si chiudono prima di salvarlo. Restituisce True se erano aperte
+    # Si chiudono prima di salvarlo. Restituisce True se erano aperte. Si chiudono con OK (pulsante 28 di Kodi):
+    # chiuse in altro modo valgono come Annulla e le scelte appena fatte nelle impostazioni andrebbero perse
     if not _settings_open():
         return False
-    xbmc.executebuiltin('Dialog.Close(addonsettings,true)')
+    xbmc.executebuiltin('SendClick(addonsettings,28)')
+    monitor = xbmc.Monitor()
+    for _ in range(8):
+        if not _settings_open() or monitor.waitForAbort(0.25):
+            break
+    if _settings_open():
+        xbmc.executebuiltin('Dialog.Close(addonsettings,true)')
     monitor = xbmc.Monitor()
     for _ in range(40):
         if not _settings_open() or monitor.waitForAbort(0.25):
             break
+    # la copia delle impostazioni tenuta da S4Me e di prima dell'OK: si rilegge, altrimenti la prossima scrittura
+    # rimetterebbe i valori vecchi
+    import xbmcaddon
+    config.__settings__ = xbmcaddon.Addon(id=config.__settings__.getAddonInfo('id'))
     return True
 
 
