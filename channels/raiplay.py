@@ -224,12 +224,22 @@ def replay(item):
     logger.debug()
 
     def itInfo(it):
-        info = requests.get(getUrl(it['program']['info_url'])).json()
-        image = getUrl(info['images']['landscape'])
+        # nel palinsesto alcuni programmi (es. alcune edizioni del TG) hanno has_video ma nessuna scheda:
+        # il loro video su RaiPlay non esiste (404), quindi si saltano invece di far fallire tutto l'elenco
+        info_url = (it.get('program') or {}).get('info_url', '')
+        if not it.get('path_id') or not info_url:
+            return None
+        info = {}
+        try:
+            info = requests.get(getUrl(info_url)).json()
+        except Exception as e:
+            # scheda momentaneamente non disponibile: il programma resta, senza immagine e trama
+            logger.debug('Informazioni non disponibili per', it.get('name'), e)
+        image = getUrl((info.get('images') or {}).get('landscape', ''))
         return item.clone(title = '{} - {}'.format(it['hour'], it['name']),
                          thumbnail = image,
                          fanart = image,
-                         plot = info['description'],
+                         plot = info.get('description', ''),
                          url = getUrl(it['weblink']),
                          video_url = getUrl(it['path_id']),
                          resume_id = 'raiplay:' + getUrl(it['path_id']),
@@ -244,9 +254,7 @@ def replay(item):
     today = now.strftime('%d-%m-%Y')
     with futures.ThreadPoolExecutor() as executor:
         itlist = [executor.submit(itInfo, it) for it in items if it['has_video'] and (int(it['hour'].replace(':','')) <= h or item.date != today)]
-        for res in futures.as_completed(itlist):
-            if res.result():
-                itemlist.append(res.result())
+        itemlist = results(itlist)
     if not itemlist:
         return [Item(title='Non ci sono Replay per questo Canale')]
     itemlist.sort(key=lambda it: it.title)
@@ -283,6 +291,20 @@ def findvideos(item):
     return support.server(item, itemlist=[item], Download=False, Videolibrary=False)
 
 
+def results(itlist):
+    # risultati dei thread: un elemento che va in errore si salta, gli altri restano
+    itemlist = []
+    for res in futures.as_completed(itlist):
+        try:
+            it = res.result()
+        except Exception as e:
+            logger.error('Elemento di RaiPlay saltato:', e)
+            continue
+        if it:
+            itemlist.append(it)
+    return itemlist
+
+
 def getUrl(url):
     logger.debug()
 
@@ -306,7 +328,12 @@ def addinfo(items, item):
             return ''
         
         if key.get('titolo', ''):
-            key = requests.get(getUrl(key['path_id'])).json()['program_info']
+            # una sola scheda senza dettagli non deve far perdere tutti gli altri risultati
+            try:
+                key = requests.get(getUrl(key['path_id'])).json()['program_info']
+            except Exception as e:
+                logger.debug('Scheda non disponibile:', key.get('titolo'), e)
+                return ''
 
         if 'info_url' in key:
             info = requests.get(getUrl(key['info_url']))
@@ -364,9 +391,7 @@ def addinfo(items, item):
     itemlist = []
     with futures.ThreadPoolExecutor() as executor:
         itlist = [executor.submit(itInfo, n, it, item) for n, it in enumerate(items)]
-        for res in futures.as_completed(itlist):
-            if res.result():
-                itemlist.append(res.result())
+        itemlist = results(itlist)
     itemlist.sort(key=lambda it: it.order)
     return itemlist
 
