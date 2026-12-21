@@ -853,6 +853,11 @@ def set_context_commands(item, item_url, parent_item, **kwargs):
             context_commands.append(('Opzioni Trakt S4Me', "RunPlugin(%s?%s&%s)" % (sys.argv[0], item_url, 'channel=trakt_tools&action=opzioni_trakt')))
         if item.contentType in ['movie', 'episode'] and config.get_setting('autoplay'):
             context_commands.append((config.get_localized_string(70192), "RunPlugin(%s?%s&%s)" % (sys.argv[0], item_url, 'disableAutoplay=true')))
+        # video senza TMDB (RaiPlay, Mediaset...): la spunta e' nella tabella resume_local e i comandi di Kodi non la cambiano
+        if not item.folder and local_resume_key(item):
+            visto = is_watched_local(item)
+            context_commands.append(('Segna come non visto' if visto else 'Segna come visto',
+                                     "RunPlugin(%s?%s&%s)" % (sys.argv[0], item_url, 'action=local_watched&local_watched=%d' % (0 if visto else 1))))
         if item.nextPage:
             context_commands.append((config.get_localized_string(70511), "RunPlugin(%s?%s&%s)" % (sys.argv[0], item_url, 'action=gotopage&real_action='+item.action)))
     if config.dev_mode():
@@ -1868,6 +1873,28 @@ def get_local_resume(key):
 def is_watched_local(item):
     key = local_resume_key(item)
     return bool(key and get_local_resume(key).get('watched'))
+
+
+def set_local_watched(item, watched):
+    # voce "Segna come visto / non visto" del menu contestuale per i video senza TMDB
+    key = local_resume_key(item)
+    if not key:
+        return
+    from core import db
+    try:
+        entry = get_local_resume(key)
+        if watched:
+            entry['watched'] = 1
+            entry['time'] = 0.0                              # visto: niente punto di ripresa, come a fine visione
+        else:
+            entry.pop('watched', None)
+        entry['date'] = time.time()
+        db['resume_local'][key] = entry
+    except Exception:
+        import traceback
+        logger.error(traceback.format_exc())
+    db.close()
+    itemlist_refresh()
 
 
 def get_played_time(item):
