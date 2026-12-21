@@ -40,7 +40,8 @@ POLL = 1
 _PROXY = {'server': None, 'port': 0, 'base': '', 'imdb': '', 'fresh_query': '',
           'dur': 0, 't0': 0.0, 'last_hb': 0.0, 'expire_ms': 0,
           'hb_type': 'movie', 'last_req': 0.0, 'richieste': 0, 'embed_url': ''}
-_HB = {'sid': ''}
+_HB = {'sid': '', 'ck': '', 'ck_at': 0.0}
+_PAGINA = {}  # indirizzo del player -> codice della pagina (PAGE_PS), serve a chiedere il token
 _CACHE = {}  # path della playlist -> (istante, content-type, corpo riscritto)
 _STOP = {'thread': None}  # invio dello stop al sito ancora in corso
 _REFRESH_LOCK = threading.Lock()
@@ -82,13 +83,8 @@ def _refresh_token():
     if not _PROXY.get('embed_url') or not _REFRESH_LOCK.acquire(blocking=False):
         return False
     try:
-        url_e, exp_e, _ = extract_embed(_PROXY['embed_url'])
-        q = urllib.parse.urlparse(url_e).query if url_e else ''
-        if not q:
+        if not _ruota_token():
             return False
-        _PROXY['fresh_query'] = q
-        if exp_e:
-            _PROXY['expire_ms'] = exp_e
         logger.info('vidxgo token rinnovato')
         return True
     except Exception:
@@ -99,7 +95,7 @@ def _refresh_token():
 
 
 def _dati_heartbeat(pos, playing=1):
-    return {"sid": _HB['sid'], "v": 2, "imdb": _PROXY['imdb'],
+    return {"sid": _HB['sid'], "v": 2, "ps": _PAGINA.get(_PROXY.get('embed_url'), ''), "imdb": _PROXY['imdb'],
             "type": _PROXY['hb_type'], "pos": int(pos),
             "dur": int(_PROXY.get('dur') or 0),
             "playing": playing, "ref": HOST + "/", "dm": "PC Linux"}
@@ -112,6 +108,7 @@ def _send_heartbeat(pos, payload=None, timeout=RELAY_CONNECT_TIMEOUT + 1):
                                    headers={'Referer': HOST + '/', 'Origin': HOST,
                                             'Content-Type': 'application/json', 'Accept': '*/*'},
                                    timeout=timeout, alfa_s=True)
+        _salva_ck(r)
         return r.code
     except Exception:
         logger.error('vidxgo heartbeat fallito: ' + traceback.format_exc()[-200:])
@@ -482,6 +479,120 @@ _K_RE = re.compile(r"var\s+k\s*=\s*['\"]([^'\"]+)['\"]")
 _ATOB_RE = re.compile(r"atob\(\s*['\"]([^'\"]+)['\"]\s*\)")
 
 
+# Token del video. La pagina del player ora porta l'indirizzo con il token vuoto (t=&e=0): il player del sito lo
+# chiede a parte quando si preme play, e senza token il server video risponde 403. Stessi passi del player:
+# 1) POST /bt/<id> con il codice della pagina -> biglietto usa e getta  2) GET /t/<id> con il biglietto -> token.
+# Se il biglietto manca serve la prova "ck", chiesta con un heartbeat po=1 (nessuna visione registrata).
+# Durante la visione il token si rinnova con GET /t/<id> e il token in uso.
+
+def _percorso_token():
+    return '/t/' + urllib.parse.urlparse(_PROXY['embed_url']).path.strip('/')
+
+
+def _intestazioni(extra):
+    h = {'Referer': _PROXY['embed_url'], 'Origin': HOST, 'Accept': '*/*',
+         'Sec-Fetch-Dest': 'empty', 'Sec-Fetch-Mode': 'cors', 'Sec-Fetch-Site': 'same-origin'}
+    h.update(extra)
+    return h
+
+
+def _leggi_json(r):
+    try:
+        if r.code == 200 and r.data:
+            return json.loads(r.data)
+    except Exception:
+        pass
+    return None
+
+
+def _salva_ck(r):
+    j = _leggi_json(r)
+    if j and j.get('ck'):
+        _HB['ck'] = j['ck']
+        _HB['ck_at'] = time.time()
+
+
+def _prova_ck():
+    if _HB['ck'] and time.time() - _HB['ck_at'] < 100:
+        return
+    dati = {"sid": _HB['sid'], "v": 2, "po": 1, "ps": _PAGINA.get(_PROXY['embed_url'], ''),
+            "imdb": _PROXY['imdb'], "type": _PROXY['hb_type']}
+    try:
+        r = httptools.downloadpage(HOST + '/hb', post=json.dumps(dati),
+                                   headers=_intestazioni({'Content-Type': 'application/json'}),
+                                   timeout=5, alfa_s=True)
+        _salva_ck(r)
+    except Exception:
+        logger.error('vidxgo prova ck: ' + traceback.format_exc()[-200:])
+
+
+def _usa_token(dati):
+    """Mette nel query dell'indirizzo il token e la scadenza ricevuti, come il player (signUrl)."""
+    if not dati or not dati.get('url') or not dati.get('expire'):
+        return False
+    m = re.search(r'[?&]t=([^&]+)', dati['url'])
+    if not m:
+        return False
+    q = _PROXY['fresh_query'] or urllib.parse.urlparse(dati['url']).query
+    tk = urllib.parse.quote(urllib.parse.unquote(m.group(1)), safe='')
+    q = re.sub(r'(^|&)t=[^&]*', r'\1t=' + tk, q) if re.search(r'(^|&)t=', q) else q + '&t=' + tk
+    q = re.sub(r'(^|&)e=[^&]*', r'\1e=' + str(dati['expire']), q) if re.search(r'(^|&)e=', q) else q + '&e=' + str(dati['expire'])
+    _PROXY['fresh_query'] = q.lstrip('&')
+    _PROXY['token'] = urllib.parse.unquote(m.group(1))
+    _PROXY['expire_ms'] = int(dati['expire'])
+    return True
+
+
+def _biglietto_token():
+    cs = _HB['sid']
+    url = HOST + _percorso_token()
+    ps = _PAGINA.get(_PROXY['embed_url'], '')
+    b = None
+    try:
+        b = _leggi_json(httptools.downloadpage(url.replace('/t/', '/bt/', 1), post='',
+                                               headers=_intestazioni({'X-Pt': ps, 'X-Cs': cs}),
+                                               timeout=TIMEOUT_PLAYLIST[1], alfa_s=True))
+    except Exception:
+        pass
+    if b and b.get('b'):
+        h = {'X-Bt': b['b'], 'X-Cs': cs}
+    else:
+        h = {'X-Pt': ps, 'X-Ck': _HB['ck'], 'X-Cs': cs}
+    try:
+        r = httptools.downloadpage(url, headers=_intestazioni(h), timeout=TIMEOUT_PLAYLIST[1], alfa_s=True)
+    except Exception:
+        return False
+    if r.code != 200:
+        logger.error('vidxgo token: risposta %s (biglietto %s)' % (str(r.code)[:40], 'si' if b and b.get('b') else 'no'))
+    return _usa_token(_leggi_json(r))
+
+
+def _primo_token():
+    if _biglietto_token():
+        return True
+    # come il player: dopo un primo rifiuto si chiede la prova ck e si riprova una volta
+    time.sleep(1.2)
+    _prova_ck()
+    return _biglietto_token()
+
+
+def _ruota_token():
+    if not _PROXY.get('token'):
+        return _primo_token()
+    _prova_ck()
+    try:
+        r = httptools.downloadpage(HOST + _percorso_token(),
+                                   headers=_intestazioni({'X-Ck': _HB['ck'], 'X-Cs': _HB['sid'],
+                                                          'X-Tk': _PROXY['token']}),
+                                   timeout=TIMEOUT_PLAYLIST[1], alfa_s=True)
+        if _usa_token(_leggi_json(r)):
+            return True
+    except Exception:
+        pass
+    # giro non riconosciuto: si riparte con un biglietto
+    return _biglietto_token()
+
+
 def _xor_decode(key, b64):
     try:
         decoded = base64.b64decode(b64)
@@ -548,6 +659,9 @@ def extract_embed(embed_url, referer=None, timeout=10, senza_cf=False):
         if not sm:
             sm = re.search(r'(https?://[^\s"\'<>]+?\.m3u8[^\s"\'<>]*)', blob)
         if sm:
+            mp = re.search(r'PAGE_PS\s*=\s*["\']([^"\']+)["\']', blob)
+            if mp:
+                _PAGINA[embed_url] = mp.group(1)
             me = re.search(r'let\s+currentExpire\s*=\s*(\d+)', blob)
             return sm.group(1).replace('\\', ''), (int(me.group(1)) if me else 0), codice
     logger.error('vidxgo: m3u8 non trovato nella pagina del player')
@@ -678,6 +792,14 @@ def get_video_url(page_url, premium=False, user='', password='', video_password=
                       hb_type='series' if len(parti) >= 3 and parti[1].isdigit() and parti[2].isdigit() else 'movie',
                       t0=time.time(), last_hb=time.time())
         _HB['sid'] = str(uuid.uuid4())
+        _HB['ck'] = ''
+        _PROXY['token'] = ''
+        if not re.search(r'(^|&)t=[^&]', u.query):
+            # indirizzo senza token: lo si chiede al sito come fa il player
+            if not _primo_token():
+                logger.error('vidxgo: token del video non ottenuto')
+                return []
+            logger.info('vidxgo: token del video ottenuto')
         port = _start_proxy()
         if not port:
             return []

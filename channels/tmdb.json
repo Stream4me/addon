@@ -51,7 +51,7 @@
             "id": "include_in_global_search",
             "type": "bool",
             "label": "Includi in Ricerca Globale",
-            "default": false,
+            "default": true,
             "enabled": true,
             "visible": true
         }
