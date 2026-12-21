@@ -163,7 +163,16 @@ def sync_settings():
     before, now = bool(config.get_setting("s4me_flaresolverr_installed")), bool(exe_path())
     if before != now:
         config.set_setting("s4me_flaresolverr_installed", now)
+    if not now:
+        _show_version("")
     return before and not now
+
+
+def _show_version(version):
+    """Versione installata, a destra della riga "Controlla aggiornamenti di FlareSolverr" ('' la toglie)."""
+    version = str(version or "").lstrip("vV")
+    if (config.get_setting("s4me_flaresolverr_update") or "") != version:
+        config.set_setting("s4me_flaresolverr_update", version)
 
 
 def _supported():
@@ -847,6 +856,8 @@ def _wait_ready(url, process, log_file, quiet=False):
     while time.time() < limit:
         if _is_running(url, 2):
             logger.info("S4Me: FlareSolverr avviato")
+            if exe_path():
+                _show_version(_running_version(url))
             return True
         if (process and process.poll() is not None) or monitor.waitForAbort(1):
             break
@@ -973,6 +984,43 @@ def _remove(folder):
     while os.path.basename(folder).lower() in ("flaresolverr", ASSETS[kind()].split(".")[0]) and not os.listdir(folder):
         os.rmdir(folder)
         folder = os.path.dirname(folder)
+
+
+def update_from_settings():
+    """Riga "Controlla aggiornamenti di FlareSolverr". L'ultima versione si legge dalla pagina releases/latest di
+    GitHub (vedi _latest_tag), non dall'API: nessun limite di richieste."""
+    from core import s4me_assistant
+    url = s4me_assistant.get_flaresolverr_url()
+    if kind() == DOCKER or not exe_path():
+        xbmcgui.Dialog().ok(TITLE, "Il controllo vale per FlareSolverr scaricato da S4Me su questo PC.")
+        return
+    _forget()
+    _notify("Controllo degli aggiornamenti...")
+    installed = _running_version(url)
+    if not installed:
+        # spento: la versione la dice solo FlareSolverr acceso
+        with _lock:
+            if not _is_running(url):
+                _start(url, quiet=True)
+        installed = _running_version(url)
+    if not _version_tuple(installed):
+        xbmcgui.Dialog().ok(TITLE, "FlareSolverr non risponde: non so quale versione hai.")
+        return
+    _show_version(installed)
+    latest = _latest_tag()
+    if not _version_tuple(latest):
+        xbmcgui.Dialog().ok(TITLE, "Non riesco a leggere l'ultima versione da GitHub. Riprova più tardi.\nHai la %s."
+                            % installed)
+        return
+    logger.info("S4Me: FlareSolverr installato %s, ultima versione %s" % (installed, latest))
+    if _version_tuple(latest) <= _version_tuple(installed):
+        xbmcgui.Dialog().ok(TITLE, "Hai già l'ultima versione (%s)." % installed)
+        return
+    if xbmcgui.Dialog().yesno(TITLE, "Esiste FlareSolverr %s (hai la %s).\nLo aggiorno adesso? %s"
+                              % (latest.lstrip("vV"), installed, SIZES[kind()]),
+                              nolabel="Non ora", yeslabel="Aggiorna"):
+        if download():
+            _ready()
 
 
 def remove_from_settings():
