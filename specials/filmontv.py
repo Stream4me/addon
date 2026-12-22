@@ -41,6 +41,7 @@ RE_FILM_ANNO    = re.compile(r'<p class="sgtv-h-1/2 sgtv-break-words sgtv-leadin
 RE_YEAR         = re.compile(r'(\d{4})')
 RE_DETAIL_LINK  = re.compile(r'<a href="(/dettaglio-film/[^"]+)"')
 RE_DETAIL_YEAR  = re.compile(r'<p class="sgtv-truncate">(?:[A-Z]{2}(?:,\s*[A-Z]{2})*)?\s*(\d{4})</p>')
+RE_DETAIL_REGIA = re.compile(r'<p class="sgtv-truncate">Regia:\s*([^<]+)</p>')
 RE_WHITESPACE   = re.compile(r'\s{2,}')
 RE_TIPO_DURATA  = re.compile(r'\s*\(da\s*\d+\'?\)')
 
@@ -170,6 +171,11 @@ def normalize_title_for_tmdb(title):
 
 
 def get_year_from_detail_page(detail_url):
+    return get_detail_page(detail_url)[0]
+
+
+def get_detail_page(detail_url):
+    # anno e regista dalla scheda del film: (anno, regista), stringhe vuote se mancano
     now = time.time()
 
     with _years_lock:
@@ -177,25 +183,27 @@ def get_year_from_detail_page(detail_url):
             for url in [u for u, d in list(_persistent_years.items()) if now >= d['expiry']]:
                 _persistent_years.pop(url, None)
         if detail_url in _persistent_years:
-            return _persistent_years[detail_url]['year']
+            return _persistent_years[detail_url]['year'], _persistent_years[detail_url].get('regia', '')
 
     try:
         full_url = host + detail_url if detail_url.startswith('/') else detail_url
         data     = httptools.downloadpage(full_url, alfa_s=True).data
         match    = RE_DETAIL_YEAR.search(data)
         if not match:
-            return ""
-        year = match.group(1)
+            return "", ""
+        year  = match.group(1)
+        regia = RE_DETAIL_REGIA.search(data)
+        regia = _decode(regia.group(1)).strip() if regia else ""
 
         with _years_lock:
             if len(_persistent_years) >= _MAX_CACHE_SIZE:
                 for url in sorted(_persistent_years, key=lambda k: _persistent_years[k]['expiry'])[:_MAX_CACHE_SIZE // 5]:
                     _persistent_years.pop(url, None)
-            _persistent_years[detail_url] = {'year': year, 'expiry': now + _CACHE_DURATION}
+            _persistent_years[detail_url] = {'year': year, 'regia': regia, 'expiry': now + _CACHE_DURATION}
 
-        return year
+        return year, regia
     except Exception:
-        return ""
+        return "", ""
 
 
 def _search_item(title, clean_text, content_type, thumbnail="", year="", genre="", plot="", event_type="", infoLabels=None):
@@ -222,7 +230,8 @@ def _search_item(title, clean_text, content_type, thumbnail="", year="", genre="
     return new_item
 
 
-def create_search_item(title, search_text, content_type, thumbnail="", year="", genre="", plot="", event_type=""):
+def create_search_item(title, search_text, content_type, thumbnail="", year="", genre="", plot="", event_type="",
+                       regia=""):
     # al click si passa da 'click', che in base all'impostazione "Al click sul contenuto" riproduce, chiede o cerca
     clean_text = normalize_title_for_tmdb(search_text).replace("+", " ").strip()
     is_movie   = content_type == 'movie'
@@ -240,6 +249,7 @@ def create_search_item(title, search_text, content_type, thumbnail="", year="", 
         new_item.contentSerieName = clean_text
     new_item.event_type = event_type
     new_item.anno_guida = str(year or '')  # TMDB poi scrive il suo anno in infoLabels: quello della guida si tiene a parte
+    new_item.regia_guida = regia or ''
     return new_item
 
 
@@ -264,6 +274,11 @@ def _titolo_simile(item):
         return False
     anno_tmdb = str(item.infoLabels.get('year') or '')
     stesso_anno = bool(item.anno_guida) and item.anno_guida == anno_tmdb
+    if _anni_lontani(item.anno_guida, anno_tmdb) and not _stesso_titolo(item) and not _stessa_regia(item):
+        # titolo diverso e anno lontano: e' un altro film (Fantaghiro' 5 del 1996 al posto di Fantaghiro' del 1991)
+        support.info('filmontv: "%s" (%s) e "%s" (%s): titolo e anno diversi, ricerca globale' % (
+            cercato, item.anno_guida, item.infoLabels.get('title'), anno_tmdb))
+        return False
     for chiave in ('title', 'originaltitle'):
         trovato = (item.infoLabels.get(chiave) or '').lower().strip()
         if not trovato:
@@ -282,6 +297,96 @@ def _titolo_simile(item):
     support.info('filmontv: "%s" non somiglia al titolo TMDB "%s" (anno guida %s, TMDB %s), ricerca globale' % (
         cercato, item.infoLabels.get('title'), item.anno_guida, anno_tmdb))
     return False
+
+
+def _norm(titolo):
+    # titolo per i confronti: minuscolo, senza punteggiatura ne spazi doppi
+    titolo = scrapertools.decodeHtmlentities(titolo or '').lower()
+    return ' '.join(re.findall(r'\w+', titolo, re.UNICODE))
+
+
+def _anni_lontani(anno_a, anno_b, scarto=1):
+    try:
+        return abs(int(anno_a) - int(anno_b)) > scarto
+    except (TypeError, ValueError):
+        return False
+
+
+def _stesso_titolo(item):
+    cercato = _norm(item.search_text)
+    return bool(cercato) and cercato in (_norm(item.infoLabels.get('title')), _norm(item.infoLabels.get('originaltitle')),
+                                         _norm(item.infoLabels.get('tvshowtitle')))
+
+
+def _registi_tmdb(tipo, tmdb_id):
+    # registi del film (o autori della serie) su TMDB, per gli abbinamenti incerti
+    if tipo == 'tv':
+        dati = tmdb.Tmdb.get_json('%s/tv/%s?api_key=%s' % (tmdb.host, tmdb_id, tmdb.api)) or {}
+        return set(_norm(p.get('name')) for p in dati.get('created_by') or [])
+    dati = tmdb.Tmdb.get_json('%s/movie/%s/credits?api_key=%s' % (tmdb.host, tmdb_id, tmdb.api)) or {}
+    return set(_norm(p.get('name')) for p in dati.get('crew') or [] if p.get('job') == 'Director')
+
+
+def _stessa_regia(item):
+    regia = _norm(item.regia_guida)
+    trovati = set(_norm(r) for r in (item.infoLabels.get('director') or '').split(','))
+    return bool(regia) and regia in trovati
+
+
+def _scegli(item, tipo):
+    # tra i risultati TMDB senza anno: stesso titolo della guida e anno al massimo a 1 di distanza, oppure fino a 3
+    # anni se coincide anche il regista (l'anno della guida e' spesso quello dell'uscita italiana)
+    cercato = _norm(item.search_text)
+    regia = _norm(item.regia_guida)
+    url = '%s/search/%s?api_key=%s&query=%s&language=%s&include_adult=false' % (
+        tmdb.host, tipo, tmdb.api, urllib.quote_plus(item.search_text), tmdb.def_lang)
+    for r in ((tmdb.Tmdb.get_json(url) or {}).get('results') or [])[:10]:
+        titoli = (_norm(r.get('title') or r.get('name')), _norm(r.get('original_title') or r.get('original_name')))
+        if cercato not in titoli:
+            continue
+        anno = (r.get('release_date') or r.get('first_air_date') or '')[:4]
+        if not item.anno_guida or not _anni_lontani(item.anno_guida, anno):
+            return r
+        if regia and not _anni_lontani(item.anno_guida, anno, 3) and regia in _registi_tmdb(tipo, r['id']):
+            return r
+    return None
+
+
+def _correggi(item):
+    # TMDB, se con l'anno della guida non trova il titolo, ripiega sul piu simile anche se e' un altro film (The Son
+    # del 2022 cercato con l'anno italiano 2023, Fantaghiro' che su TMDB e' una serie): si ricerca senza anno, prima tra
+    # i film e poi tra le serie, e si tiene solo un titolo uguale con l'anno vicino
+    if not item.search_text or (item.infoLabels.get('tmdb_id') and _stesso_titolo(item)
+                                and not _anni_lontani(item.anno_guida, item.infoLabels.get('year'))):
+        return
+    tipi = ('movie', 'tv') if item.contentType == 'movie' else ('tv',)
+    for tipo in tipi:
+        trovato = _scegli(item, tipo)
+        if not trovato:
+            continue
+        support.info('filmontv: "%s" (%s) abbinato a TMDB %s %s' % (item.search_text, item.anno_guida, tipo, trovato['id']))
+        tipo_guida = item.infoLabels.get('genre'), item.infoLabels.get('plot')
+        item.infoLabels = {'tmdb_id': str(trovato['id'])}
+        if tipo == 'tv':
+            item.contentType = 'tvshow'
+            item.contentSerieName = item.search_text
+            item.infoLabels['tvshowtitle'] = item.search_text
+        tmdb.set_infoLabels_item(item, True)
+        if not item.infoLabels.get('genre') and tipo_guida[0]:
+            item.infoLabels['genre'] = tipo_guida[0]
+        return
+
+
+def _tmdb_lista(itemlist):
+    tmdb.set_infoLabels_itemlist(itemlist, seekTmdb=True)
+    with futures.ThreadPoolExecutor(max_workers=set_workers()) as executor:
+        for futuro in [executor.submit(_correggi, it) for it in itemlist]:
+            try:
+                futuro.result()
+            except Exception:
+                logger.error('filmontv: controllo TMDB non riuscito')
+    for it in itemlist:
+        it.infoLabels.pop('duration', None)  # niente durata negli elenchi: accanto agli orari la si scambierebbe per un orario
 
 
 def _cerca(item):
@@ -370,6 +475,7 @@ def _parse_film_card(card):
     anno_match     = RE_FILM_ANNO.search(card)
 
     anno_paese   = _decode(anno_match.group(1)) if anno_match else ""
+    regia        = [_decode(g)[6:].strip() for g in genre_matches if _decode(g).startswith('Regia:')]
     year_match   = RE_YEAR.search(anno_paese)
     channel_logo = channel_match.group(2) if channel_match else ""
 
@@ -379,7 +485,8 @@ def _parse_film_card(card):
         'orario':    _decode(orario_matches[0]) if orario_matches else "",
         'genre':     _decode(genre_matches[1] if len(genre_matches) >= 2 else genre_matches[0]) if genre_matches else "",
         'thumbnail': get_higher_res_logo(channel_logo),
-        'year':      year_match.group(1) if year_match else ""
+        'year':      year_match.group(1) if year_match else "",
+        'regia':     regia[0] if regia else ""
     }
 
 
@@ -410,7 +517,8 @@ def _parse_cards_into_dict(cards):
             parsed = _parse_film_card(card)
             if parsed:
                 result[parsed['title'].lower()] = {
-                    'year': parsed['year'], 'genre': parsed['genre'], 'thumbnail': parsed['thumbnail']
+                    'year': parsed['year'], 'genre': parsed['genre'], 'thumbnail': parsed['thumbnail'],
+                    'regia': parsed['regia']
                 }
         except Exception:
             continue
@@ -466,7 +574,7 @@ def _should_skip_tmdb(title_l, channel_l, genre):
     )
 
 
-def _build_search_item(d, year):
+def _build_search_item(d, year, regia=""):
     item = create_search_item(
         title=d['formatted_title'],
         search_text=d['scrapedtitle'],
@@ -474,14 +582,15 @@ def _build_search_item(d, year):
         thumbnail=d['full_thumbnail'],
         year=year,
         genre=d['genre'],
-        event_type=d['scrapedtype']
+        event_type=d['scrapedtype'],
+        regia=regia
     )
     item.fanart = d['full_thumbnail']
     return item
 
 
 def _apply_tmdb_plot(items_for_tmdb):
-    tmdb.set_infoLabels_itemlist(items_for_tmdb, seekTmdb=True)
+    _tmdb_lista(items_for_tmdb)
     for it in items_for_tmdb:
         if not (hasattr(it, 'event_type') and it.event_type):
             continue
@@ -530,11 +639,13 @@ def now_on_misc(item):
 
             content_type = 'movie' if genre == 'Film' else 'tvshow'
             year         = ""
+            regia        = ""
 
             if content_type == 'movie':
                 db_entry = films_db.get(title_l)
                 if db_entry:
                     year           = db_entry.get('year', "")
+                    regia          = db_entry.get('regia', "")
                     genre          = db_entry.get('genre') or genre
                     full_thumbnail = db_entry.get('thumbnail') or full_thumbnail
                 else:
@@ -559,7 +670,7 @@ def now_on_misc(item):
             search_item = _build_search_item(
                 {'scrapedtitle': title, 'scrapedtype': scrapedtype, 'full_thumbnail': full_thumbnail,
                  'genre': genre, 'content_type': content_type, 'formatted_title': formatted},
-                year
+                year, regia
             )
             itemlist.append(search_item)
             items_for_tmdb.append(search_item)
@@ -570,16 +681,16 @@ def now_on_misc(item):
     if missing_years:
         with futures.ThreadPoolExecutor(max_workers=set_workers()) as executor:
             future_to_missing = {
-                executor.submit(get_year_from_detail_page, m['detail_url']): m
+                executor.submit(get_detail_page, m['detail_url']): m
                 for m in missing_years
             }
             for future in futures.as_completed(future_to_missing):
                 m = future_to_missing[future]
                 try:
-                    year = future.result()
+                    year, regia = future.result()
                 except Exception:
-                    year = ""
-                search_item = _build_search_item(m['data'], year)
+                    year, regia = "", ""
+                search_item = _build_search_item(m['data'], year, regia)
                 itemlist[m['idx']] = search_item
                 items_for_tmdb.append(search_item)
 
@@ -606,13 +717,14 @@ def now_on_tv(item):
                 content_type='movie',
                 thumbnail=parsed['thumbnail'],
                 year=parsed['year'],
-                genre=parsed['genre']
+                genre=parsed['genre'],
+                regia=parsed['regia']
             ))
         except Exception:
             continue
 
     if itemlist:
-        tmdb.set_infoLabels_itemlist(itemlist, seekTmdb=True)
+        _tmdb_lista(itemlist)
     return itemlist
 
 
