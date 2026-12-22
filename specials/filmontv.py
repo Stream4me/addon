@@ -274,8 +274,10 @@ def _titolo_simile(item):
         return False
     anno_tmdb = str(item.infoLabels.get('year') or '')
     stesso_anno = bool(item.anno_guida) and item.anno_guida == anno_tmdb
-    if _anni_lontani(item.anno_guida, anno_tmdb) and not _stesso_titolo(item) and not _stessa_regia(item):
-        # titolo diverso e anno lontano: e' un altro film (Fantaghiro' 5 del 1996 al posto di Fantaghiro' del 1991)
+    if _anni_lontani(item.anno_guida, anno_tmdb) and not _stesso_titolo(item) and \
+            (_anni_lontani(item.anno_guida, anno_tmdb, 3) or not _stessa_regia(item)):
+        # titolo diverso e anno lontano: e' un altro film (Fantaghiro' 5 del 1996 al posto di Fantaghiro' del 1991,
+        # stesso regista ma 5 anni dopo). Il regista uguale vale solo fino a 3 anni, come in _scegli
         support.info('filmontv: "%s" (%s) e "%s" (%s): titolo e anno diversi, ricerca globale' % (
             cercato, item.anno_guida, item.infoLabels.get('title'), anno_tmdb))
         return False
@@ -354,27 +356,23 @@ def _scegli(item, tipo):
 
 def _correggi(item):
     # TMDB, se con l'anno della guida non trova il titolo, ripiega sul piu simile anche se e' un altro film (The Son
-    # del 2022 cercato con l'anno italiano 2023, Fantaghiro' che su TMDB e' una serie): si ricerca senza anno, prima tra
-    # i film e poi tra le serie, e si tiene solo un titolo uguale con l'anno vicino
+    # del 2022 cercato con l'anno italiano 2023): si ricerca senza anno e si tiene solo un titolo uguale con l'anno
+    # vicino. Sempre nello stesso tipo della guida: un film che su TMDB e' diventato una serie (Fantaghiro') nei
+    # canali resta un film, cercato come serie non si troverebbe
     if not item.search_text or (item.infoLabels.get('tmdb_id') and _stesso_titolo(item)
                                 and not _anni_lontani(item.anno_guida, item.infoLabels.get('year'))):
         return
-    tipi = ('movie', 'tv') if item.contentType == 'movie' else ('tv',)
-    for tipo in tipi:
-        trovato = _scegli(item, tipo)
-        if not trovato:
-            continue
+    tipo = 'movie' if item.contentType == 'movie' else 'tv'
+    trovato = _scegli(item, tipo)
+    if trovato:
         support.info('filmontv: "%s" (%s) abbinato a TMDB %s %s' % (item.search_text, item.anno_guida, tipo, trovato['id']))
         tipo_guida = item.infoLabels.get('genre'), item.infoLabels.get('plot')
         item.infoLabels = {'tmdb_id': str(trovato['id'])}
         if tipo == 'tv':
-            item.contentType = 'tvshow'
-            item.contentSerieName = item.search_text
             item.infoLabels['tvshowtitle'] = item.search_text
         tmdb.set_infoLabels_item(item, True)
         if not item.infoLabels.get('genre') and tipo_guida[0]:
             item.infoLabels['genre'] = tipo_guida[0]
-        return
 
 
 def _tmdb_lista(itemlist):
