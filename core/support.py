@@ -585,6 +585,19 @@ def html_uniform(data):
     return re.sub(r"\s+|&nbsp;", " " , re.sub("='([^']+)'", '="\\1"', data))
 
 
+def _chiamato_da(nomi, livelli=3):
+    # vero se una delle funzioni nomi e' tra i primi livelli sopra la funzione del canale: la videoteca
+    # puo' passare da un'altra funzione del canale (add_tvshow -> check -> episodios)
+    frame = inspect.currentframe().f_back.f_back             # salta questa funzione e il wrapper di scrape
+    for _ in range(livelli):
+        if not frame:
+            return False
+        if frame.f_code.co_name in nomi:
+            return True
+        frame = frame.f_back
+    return False
+
+
 def scrape(func):
     """https://github.com/stream4me/addon/wiki/decoratori#scrape"""
 
@@ -618,7 +631,7 @@ def scrape(func):
         debug = args.get('debug', False)
         debugBlock = args.get('debugBlock', False)
         disabletmdb = args.get('disabletmdb', False)
-        if 'pagination' in args and inspect.currentframe().f_back.f_code.co_name not in ['add_tvshow', 'get_episodes', 'update', 'find_episodes']: pagination = args['pagination'] if args['pagination'] else 20
+        if 'pagination' in args and not _chiamato_da(['add_tvshow', 'get_episodes', 'update', 'find_episodes']): pagination = args['pagination'] if args['pagination'] else 20
         else: pagination = ''
         lang = args.get('deflang', '')
         sceneTitle = args.get('sceneTitle')
