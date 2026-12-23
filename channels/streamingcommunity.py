@@ -219,6 +219,7 @@ def episodios(item):
                            action='findvideos',
                            contentType='episode',
                            contentSerieName=item.fulltitle,
+                           url_serie=item.url,
                            url='{}/it/iframe/{}?episode_id={}'.format(host, se['title_id'], ep['id'])))
 
     if config.get_setting('episode_info') and not support.stackCheck(['add_tvshow', 'get_newest']):
@@ -228,7 +229,37 @@ def episodios(item):
     return itemlist
 
 
+def episodio_successivo(item):
+    # chiamata da platformcode/next_episode.py quando parte un episodio aperto dal canale: si legge solo la sua stagione,
+    # e la seguente se era l'ultimo
+    from platformcode import next_episode
+    if not item.url_serie:
+        return None
+    stagione, numero = next_episode.numeri(item)
+    props = get_data('%s/season-%s' % (item.url_serie, stagione))['props']
+    dopo = [ep for ep in props['loadedSeason']['episodes'] if int(ep['number']) > numero]
+    if not dopo:
+        stagioni = sorted(int(se['number']) for se in props['title']['seasons'] if int(se['number']) > stagione)
+        if not stagioni or not stagione:
+            return None
+        stagione = stagioni[0]
+        dopo = get_data('%s/season-%s' % (item.url_serie, stagione))['props']['loadedSeason']['episodes']
+    if not dopo:
+        return None
+    ep = min(dopo, key=lambda e: int(e['number']))
+    numero = int(ep['number'])
+    immagini = ep.get('images') or []
+    prossimo = item.clone(title=support.typo('%dx%02d - %s' % (stagione, numero, support.cleantitle(ep.get('name') or '')), 'bold'),
+                          season=stagione, episode=numero, contentSeason=stagione, contentEpisodeNumber=numero,
+                          thumbnail=immagini[0].get('original_url', '') if immagini else '')
+    successivo = next_episode._prepara(item, prossimo)
+    successivo.url = '{}/it/iframe/{}?episode_id={}'.format(host, props['title']['id'], ep['id'])
+    return successivo
+
+
 def findvideos(item):
+    from platformcode import next_episode
+    next_episode.registra(item)  # per la finestra dell'episodio successivo
     support.callAds('https://thaudray.com/5/3523301', host)
 
     itemlist = [item.clone(title=channeltools.get_channel_parameters(item.channel)['title'],
