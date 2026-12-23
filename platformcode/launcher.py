@@ -10,6 +10,8 @@ from platformcode import config, logger, platformtools
 from platformcode.logger import WebErrorException
 from six.moves import urllib
 
+SEARCH_PROP = 's4me.ricerca'      # ultima ricerca aperta: indirizzo della pagina e testo
+
 def start():
     '''
     First function that is executed when entering the plugin.
@@ -457,24 +459,64 @@ def findvideos(item, itemlist=[]):
         platformtools.serverWindow(item, itemlist)
 
 
+def _ricerca_da_ridisegnare():
+    # Testo della ricerca se Kodi ricarica i risultati gia aperti (dopo una visione o tornando indietro), None se l'utente
+    # ha scelto la voce di ricerca: solo in quel caso e' la voce selezionata, e solo allora si apre la tastiera
+    try:
+        import json, xbmcgui
+        chiave, testo = json.loads(xbmcgui.Window(10000).getProperty(SEARCH_PROP) or '["", ""]')
+        if chiave != sys.argv[2] or 'plugin.video.s4me' not in xbmc.getInfoLabel('Container.FolderPath') \
+                or sys.argv[2] in xbmc.getInfoLabel('ListItem.FileNameAndPath'):
+            return None
+        return testo
+    except Exception:
+        logger.debug('ricerca aperta non riconosciuta')
+        return None
+
+
+def _ricorda_ricerca(testo):
+    import json, xbmcgui
+    xbmcgui.Window(10000).setProperty(SEARCH_PROP, json.dumps([sys.argv[2], testo]))
+
+
 def search(item):
     channel = importChannel(item)
-    from core import channeltools
+    from core import channeltools, trakt_tools
 
-    if config.get_setting('last_search'):
-        last_search = channeltools.get_channel_setting('Last_searched', 'search', '')
-    else:
-        last_search = ''
-
-    search_text = platformtools.dialog_input(last_search)
+    trakt_on = config.get_setting('trakt_sync')
+    ridisegna = trakt_on or trakt_tools.resume_mode() == 1
+    itemlist = None
+    search_text = _ricerca_da_ridisegnare()
 
     if search_text is not None:
-        channeltools.set_channel_setting('Last_searched', search_text, 'search')
-        itemlist = new_search(item.clone(text=search_text), channel)
+        # come in actions: dopo una visione si usa la lista salvata, senza cercare di nuovo
+        if ridisegna:
+            itemlist = trakt_tools.load_listing()
+        if itemlist is not None and hasattr(channel, 'ridisegno'):
+            channel.ridisegno(item)
     else:
-        return
+        if config.get_setting('last_search'):
+            last_search = channeltools.get_channel_setting('Last_searched', 'search', '')
+        else:
+            last_search = ''
+
+        search_text = platformtools.dialog_input(last_search)
+        if search_text is None:
+            return
+        channeltools.set_channel_setting('Last_searched', search_text, 'search')
+        _ricorda_ricerca(search_text)
+
+    cached = itemlist is not None
+    if not cached:
+        itemlist = new_search(item.clone(text=search_text), channel)
+    if trakt_on:
+        itemlist = trakt_tools.trakt_check(itemlist, sync_trakt=not cached)
 
     platformtools.render_items(itemlist, item)
+    if trakt_on:
+        trakt_tools.note_drawn()
+    if ridisegna and not cached:
+        trakt_tools.save_listing(itemlist)
 
 
 def addToLibrary(item):
