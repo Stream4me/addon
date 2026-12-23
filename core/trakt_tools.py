@@ -2374,6 +2374,47 @@ def _refresh_when_ready(tries=10, expected=None):
     return False
 
 
+def ask_refresh_after_stop(expected, stop, salvato):
+    # La ricarica la fa il servizio (service.py, onNotification): se il video e' partito da una voce cartella (i film degli
+    # elenchi anime) Kodi resta in caricamento finche lo script non e' finito, e scarta le ricariche chieste da qui
+    _set_prop(REFRESH_PROP, time.time())
+    xbmc.executeJSONRPC(json.dumps({'jsonrpc': '2.0', 'id': 1, 'method': 'JSONRPC.NotifyAll',
+                                    'params': {'sender': 'plugin.video.s4me', 'message': 'ridisegna_lista',
+                                               'data': {'expected': expected, 'stop': stop, 'salvato': salvato}}}))
+
+
+def refresh_after_stop(expected, stop, salvato):
+    # Lo stop e' gia confermato da Kodi e non parte un altro episodio: la lista si ridisegna subito, appena torna sullo
+    # schermo. Se non torna entro qualche secondo (finestra aperta, altro video) si passa all'attesa prudente.
+    # stop e salvato: quando e' finito il video e quando e' stato salvato il punto
+    limite = time.time() + 10
+    while time.time() < limite:
+        # a volte Kodi ricarica la lista da solo allo stop: una seconda ricarica nel mezzo la lascia vuota per diversi
+        # secondi. Lo si lascia finire e si rifa solo se aveva letto i dati prima del salvataggio
+        disegnata = _get_float_prop('s4me.lista_disegnata')
+        if disegnata >= max(stop, salvato):
+            return
+        in_corso = _get_float_prop('s4me.lista_chiesta') >= stop and disegnata < stop
+        if not in_corso and not xbmc.getCondVisibility('Container.IsUpdating'):
+            break
+        xbmc.sleep(50)
+    limite = time.time() + 5
+    while time.time() < limite:
+        chiesto = time.time()
+        esito = _refresh_list(expected)
+        if esito is None:
+            return
+        if esito:
+            # Kodi scarta la richiesta se sta ancora caricando: si controlla che la lista sia davvero ripartita
+            while time.time() - chiesto < 2:
+                if _get_float_prop('s4me.lista_chiesta') >= chiesto:
+                    return
+                xbmc.sleep(50)
+        else:
+            xbmc.sleep(50)
+    _refresh_when_ready(tries=30, expected=expected)
+
+
 def update_all(full=True):
     # full=True (avvio del servizio): ricarica sempre i visti da Trakt, cosi una visione
     # tolta dal sito sparisce. full=False (dopo una riproduzione): ricarica solo se Trakt segnala modifiche
@@ -2661,7 +2702,7 @@ def my_calendar(path='/calendars/my/shows', days=CALENDAR_DAYS, day=None):
 
 # ---------- Dati di visione: eliminare, salvare e ripristinare ----------
 # Punti locali: tabelle viewed e viewed_time di db.sqlite, piu resume_local per i video senza TMDB (RaiPlay,
-# Mediaset...). Dati di Trakt salvati qui: trakt_sync.json e la lista
+# Mediaset...) e continua_canale per "Continua a guardare" dei canali anime. Dati di Trakt salvati qui: trakt_sync.json e la lista
 # salvata per il ridisegno. L'accesso a Trakt (trakt_data.json) non si tocca mai.
 
 WATCH_BACKUP_VERSION = 1
@@ -2672,23 +2713,39 @@ def _local_tables():
     return db, db['viewed'], db['viewed_time']
 
 
+def _solo_locali(tabella):
+    # le voci "tmdb:" (visto e durata) e le copie con l'indirizzo del sito riguardano titoli gia contati in viewed
+    return len([k for k in tabella.keys() if not str(k).startswith('tmdb:') and not (tabella[k] or {}).get('copia')])
+
+
 def count_local_points():
     db, viewed, times = _local_tables()
     try:
-        return len(viewed) + len(db['resume_local'])
+        return len(viewed) + _solo_locali(db['resume_local'])
+    finally:
+        db.close()
+
+
+def count_continua():
+    # titoli negli elenchi "Continua a guardare" dei canali
+    from core import db
+    try:
+        tabella = db['continua_canale']
+        return sum(len(tabella[k] or {}) for k in tabella.keys())
     finally:
         db.close()
 
 
 def clear_local_points():
-    # punti di ripresa salvati da S4Me su questo dispositivo
+    # punti di ripresa salvati da S4Me su questo dispositivo, con gli elenchi "Continua a guardare" dei canali
     db, viewed, times = _local_tables()
     try:
         local = db['resume_local']
-        removed = len(viewed) + len(local)
+        removed = len(viewed) + _solo_locali(local)
         viewed.clear()
         times.clear()
         local.clear()
+        db['continua_canale'].clear()
         return removed
     finally:
         db.close()
@@ -2719,6 +2776,7 @@ def export_watch_data(folder):
                 'viewed': dict((k, viewed[k]) for k in viewed.keys()),
                 'viewed_time': dict((k, times[k]) for k in times.keys()),
                 'resume_local': dict((k, db['resume_local'][k]) for k in db['resume_local'].keys()),
+                'continua_canale': dict((k, db['continua_canale'][k]) for k in db['continua_canale'].keys()),
                 'trakt': _load_node()}
     finally:
         db.close()
@@ -2744,8 +2802,10 @@ def import_watch_data(path):
     times_data = data.get('viewed_time') or {}
     # una copia fatta prima di resume_local non lo contiene: in quel caso quei punti restano come sono
     local_data = data.get('resume_local')
+    continua_data = data.get('continua_canale')
     if not isinstance(viewed_data, dict) or not isinstance(times_data, dict) \
-            or (local_data is not None and not isinstance(local_data, dict)):
+            or (local_data is not None and not isinstance(local_data, dict)) \
+            or (continua_data is not None and not isinstance(continua_data, dict)):
         return None
     db, viewed, times = _local_tables()
     try:
@@ -2760,6 +2820,11 @@ def import_watch_data(path):
             local.clear()
             for k, v in local_data.items():
                 local[k] = v
+        if continua_data is not None:
+            continua = db['continua_canale']
+            continua.clear()
+            for k, v in continua_data.items():
+                continua[k] = v
     finally:
         db.close()
     node = data.get('trakt')

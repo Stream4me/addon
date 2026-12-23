@@ -495,13 +495,23 @@ def importChannel(item):
 
 def actions(item):
     logger.debug('Executing channel', item.channel, 'method', item.action)
+    if item.action in ('continua_guardare', 'continua_riprendi'):
+        # "Continua a guardare" dei canali anime: dati sul dispositivo, uguale per tutti i canali
+        from platformcode import next_episode
+        if item.action == 'continua_guardare':
+            platformtools.render_items(next_episode.elenco(item), item)
+        else:
+            next_episode.riprendi(item)
+        return
     channel = importChannel(item)
     trakt_on = config.get_setting('trakt_sync')
     itemlist = None
     cached = False
-    if trakt_on:
+    # con il database locale la lista si salva e si ridisegna come con Trakt, cosi spunte e icone sono subito aggiornate
+    from core import trakt_tools
+    ridisegna = trakt_on or trakt_tools.resume_mode() == 1
+    if ridisegna:
         # dopo una visione il servizio chiede di ridisegnare l'ultima lista salvata: niente scraping del canale
-        from core import trakt_tools
         itemlist = trakt_tools.load_listing()
         cached = itemlist is not None
         if cached and hasattr(channel, 'ridisegno'):
@@ -524,12 +534,13 @@ def actions(item):
             config.set_setting('install_trakt', True)
 
         if item.action in ['check'] and len([s for s in itemlist if s.server]) > 0:
+            platformtools.end_loading(item)
             findvideos(item, itemlist)
         else:
             platformtools.render_items(itemlist, item)
             if trakt_on:
                 trakt_tools.note_drawn()
-            if trakt_on and not cached:
+            if ridisegna and not cached:
                 # la lista e' gia visibile: si salva per il prossimo ridisegno
                 trakt_tools.save_listing(itemlist)
 

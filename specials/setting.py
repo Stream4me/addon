@@ -51,7 +51,13 @@ def menu_channels(item):
 
 
 def channel_config(item):
-    return platformtools.show_channel_settings(channelpath=filetools.join(config.get_runtime_path(), "channels", item.config))
+    from platformcode import next_episode
+    prima = next_episode.ha_continua(item.config)
+    ret = platformtools.show_channel_settings(channelpath=filetools.join(config.get_runtime_path(), "channels", item.config))
+    # "Continua a guardare" acceso o spento: la voce compare o sparisce subito dal menu del canale
+    if next_episode.ha_continua(item.config) != prima:
+        platformtools.itemlist_refresh()
+    return ret
 
 
 # def setting_torrent(item):
@@ -1231,12 +1237,12 @@ def trakt_logout(item):
 def watch_clear_local(item):
     from core import trakt_tools
     n = trakt_tools.count_local_points()
-    if not n:
+    if not n and not trakt_tools.count_continua():
         platformtools.dialog_ok(config.get_localized_string(20000), 'Nessun punto di visione salvato su questo dispositivo.')
         return
     if platformtools.dialog_yesno(config.get_localized_string(20000),
                                   'Eliminare il database punti di visione locale (%d punti salvati da S4Me su questo dispositivo)?\n'
-                                  'Le icone da finire del database locale spariranno. I dati di Trakt non cambiano.' % n):
+                                  'Spariranno le icone da finire del database locale e i titoli di "Continua a guardare" dei canali. I dati di Trakt non cambiano.' % n):
         trakt_tools.clear_local_points()
         platformtools.dialog_notification(config.get_localized_string(20000), 'Database punti di visione locale eliminato')
 

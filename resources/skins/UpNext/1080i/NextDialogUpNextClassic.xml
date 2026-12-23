@@ -99,7 +99,17 @@
                         <textcolor>eeffffff</textcolor>
                         <shadowcolor>00000000</shadowcolor>
                         <label>$ADDON[plugin.video.s4me 707452]</label>
-                        <visible>!String.IsEqual(Window.Property(credits_countdown),true) + !Integer.IsGreater(Window.Property(remaining),59)</visible>
+                        <visible>!String.IsEqual(Window.Property(credits_countdown),true) + !Integer.IsGreater(Window.Property(remaining),59) + String.IsEmpty(Window.Property(film))</visible>
+                    </control>
+                    <control type="label">
+                        <width>auto</width>
+                        <height>35</height>
+                        <aligny>center</aligny>
+                        <font>font25_title</font>
+                        <textcolor>eeffffff</textcolor>
+                        <shadowcolor>00000000</shadowcolor>
+                        <label>$INFO[Window.Property(film)]</label>
+                        <visible>!String.IsEmpty(Window.Property(film))</visible>
                     </control>
                     <control type="label">
                         <width>auto</width>

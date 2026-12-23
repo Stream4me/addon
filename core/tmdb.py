@@ -255,9 +255,6 @@ def set_infoLabels_item(item, seekTmdb=True, search_language=def_lang):
         infoLabels = otmdb_aux.get_infoLabels(item.infoLabels)
         if not infoLabels.get('plot'):
             infoLabels['plot'] = otmdb_aux.get_plot('en')
-            # i canali anime al suo posto mettono la trama del sito, in italiano
-            if infoLabels['plot']:
-                infoLabels['plot_inglese'] = True
         item.infoLabels = infoLabels
         if item.infoLabels.get('thumbnail'):
             item.thumbnail = item.infoLabels['thumbnail']

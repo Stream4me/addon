@@ -16,6 +16,14 @@
       "enabled": true,
       "visible": true,
       "lvalues": [ "Standard", "Lista A-Z", "Lista Z-A", "Popolarità", "Valutazione" ]
+    },
+    {
+      "id": "continua_guardare",
+      "type": "bool",
+      "label": "Mostra Continua a guardare nel menu",
+      "default": false,
+      "enabled": true,
+      "visible": true
     }
   ]
 }

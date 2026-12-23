@@ -25,6 +25,14 @@
             "enabled": true,
             "visible": true,
             "lvalues": [ "Standard", "Ultime Aggiunte", "Lista A-Z", "Lista A-Z", "Più Vecchi", "Più Recenti", "Più Visti" ]
-        }
+        },
+    {
+      "id": "continua_guardare",
+      "type": "bool",
+      "label": "Mostra Continua a guardare nel menu",
+      "default": false,
+      "enabled": true,
+      "visible": true
+    }
     ]
 }

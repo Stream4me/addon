@@ -452,6 +452,12 @@ class AddonMonitor(xbmc.Monitor):
             from core import db
             db['OnPlay']['addon'] = False
             db.close()
+        elif method == 'Other.ridisegna_lista' and sender == 'plugin.video.s4me':
+            # fine di un video con il database locale: spunta e icona si vedono subito nella lista
+            import json
+            from core import trakt_tools
+            dati = json.loads(data)
+            run_threaded(trakt_tools.refresh_after_stop, (dati['expected'], dati['stop'], dati['salvato']))
         elif method == 'VideoLibrary.OnUpdate':
             xbmc_videolibrary.set_watched_on_addon(data)
             logger.debug('AGGIORNO')

@@ -65,6 +65,17 @@ def mark_auto_as_watched(item):
         while not in_riproduzione() and time.time() < time_limit:
             time.sleep(1)
         partito = in_riproduzione()
+        if partito:
+            from platformcode import next_episode as continua
+            continua.ricorda(item)          # "Continua a guardare" nei canali anime, anche senza Trakt
+        # con il database locale, a fine visione si ridisegna la lista da cui e' partito il video: spunta e icona si vedono
+        # subito. Se Trakt segue il titolo ci pensa gia il suo controllo
+        from core import trakt_tools
+        ridisegna = partito and trakt_tools.resume_mode() == 1 \
+            and (not config.get_setting('trakt_sync') or bool(platformtools.local_resume_key(item)))
+        if ridisegna:
+            trakt_tools._arm_refresh()      # se allo stop Kodi ricarica la lista da solo, usa quella salvata
+        salvato = 0
         chiusura.finita = False     # un avviso arrivato prima riguarda il video precedente
 
         marked = False
@@ -75,7 +86,6 @@ def mark_auto_as_watched(item):
         mark_hits = 0
         mark_from = 0
         last_read = None
-        durata_scritta = False
         from platformcode import skip_intro
         salto = skip_intro.crea(item) if partito else None
 
@@ -94,6 +104,13 @@ def mark_auto_as_watched(item):
                 from platformcode import next_episode as outside_library
                 search_next = outside_library.Ricerca(item)
             logger.debug(next_episode)
+        elif partito and item.contentType == 'movie' and not item.strm_path:
+            # film aperto da una collezione del canale tmdb, se l'impostazione del canale e accesa
+            from platformcode import next_episode as outside_library
+            if outside_library.minuti_film():
+                next_ep_type = config.get_setting('next_ep_type')
+                time_from_end = outside_library.minuti_film() * 60
+                search_next = outside_library.Ricerca(item, film=True)
 
         while not xbmc.Monitor().abortRequested():
             if not in_riproduzione(): break
@@ -116,15 +133,6 @@ def mark_auto_as_watched(item):
             last_read = (now, actual_time, total_time)
             if salto and steady and in_riproduzione():
                 salto.passo(actual_time, total_time)
-            if steady and total_time > 60 and not durata_scritta and item.contentType != 'movie':
-                # serve a controllare la numerazione: una puntata lunga il doppio non e la stessa divisa in due
-                durata_scritta = True
-                logger.info('ANIME-TEST %s episodio sito %s, TMDB %sx%s: durata reale del video %d minuti e %d secondi' % (
-                    item.channel, item.number or '?', item.contentSeason, item.contentEpisodeNumber,
-                    int(total_time) // 60, int(total_time) % 60))
-                if item.anime_doppia:
-                    from channels import tmdb_anime
-                    tmdb_anime.controlla_durata(item, int(total_time))
             if steady and mark_time and total_time > actual_time > mark_time:
                 mark_hits += 1
                 mark_from = mark_from or now
@@ -141,6 +149,8 @@ def mark_auto_as_watched(item):
                 if item.options['strm'] : sync = True
                 from specials import videolibrary
                 videolibrary.mark_content_as_watched2(item)
+                from platformcode import next_episode as continua
+                continua.ricorda(item, finito=True)
 
             if marked and not next_episode and not (search_next and (search_next.in_corso or search_next.episodio)):
                 break
@@ -150,6 +160,11 @@ def mark_auto_as_watched(item):
                 if search_next:
                     global INFO
                     INFO = outside_library.dati_finestra(next_episode)
+                if next_episode.contentType == 'movie':
+                    if _chiedi_film(next_ep_type, in_riproduzione):
+                        next_episode.next_ep = True
+                        xbmc.executebuiltin('PlayerControl(Stop)')
+                    break
                 # "Ancora qui?": dopo tanti episodi partiti da soli si chiede se continuare; senza risposta ci si ferma
                 fila = _di_fila(item)
                 limite = config.get_setting('next_ep_still') or 0
@@ -182,8 +197,11 @@ def mark_auto_as_watched(item):
 
         if salto and salto.finestra:
             # stop con il pulsante a schermo: si chiude solo dopo che Kodi ha finito di fermare il video
+            # con "Guarda ora" lo stop e' appena stato chiesto e il video risulta ancora in corso: si aspetta lo stesso, o
+            # Kodi resta bloccato 40 secondi
             limite_chiusura = time.time() + 30
-            while not in_riproduzione() and not chiusura.finita and time.time() < limite_chiusura:
+            stop_chiesto = bool(next_episode and next_episode.next_ep)
+            while (stop_chiesto or not in_riproduzione()) and not chiusura.finita and time.time() < limite_chiusura:
                 xbmc.sleep(100)
             salto.chiudi()
 
@@ -191,7 +209,7 @@ def mark_auto_as_watched(item):
         if sync and config.get_setting("trakt_sync"): sync_trakt_kodi()
 
         while in_riproduzione():
-            xbmc.sleep(300)
+            xbmc.sleep(100)
 
         # un video che non si apre puo' non mandare Player.OnStop: attesa breve
         fermato = time.time()
@@ -217,6 +235,7 @@ def mark_auto_as_watched(item):
             # un video non partito, o fermato nei primi secondi, non deve cancellare il punto gia salvato
             if actual_time > 5:
                 platformtools.set_played_time(item.clone(played_time=actual_time, total_time=total_time))
+                salvato = time.time()
             if not marked:
                 ripresa_su_kodi(item, actual_time, total_time)
             elif config.get_setting('trakt_sync') and not (next_episode and next_episode.next_ep):
@@ -230,10 +249,12 @@ def mark_auto_as_watched(item):
                 item.disableAutoplay=True
                 platformtools.serverWindow(item, itemlist)
 
-        if next_episode and next_episode.next_ep and config.get_setting('next_ep') < 3:
+        if next_episode and next_episode.next_ep and (next_episode.contentType == 'movie' or config.get_setting('next_ep') < 3):
             from platformcode.launcher import run
             xbmc.sleep(1000)
             run(next_episode)
+        elif ridisegna:
+            trakt_tools.ask_refresh_after_stop(elenco, fermato - 1, salvato)
 
         db.close()
 
@@ -243,6 +264,8 @@ def mark_auto_as_watched(item):
         itemlist = db['player'].get('itemlist', [])
         db['player']['itemlist'] = []
         db.close()
+        elenco = xbmc.getInfoLabel('Container.FolderPath')
+        elenco = elenco if 'plugin.video.s4me' in elenco else None      # lista da cui parte la visione
         threading.Thread(target=mark_as_watched_subThread, args=[item]).start()
         logger.debug('EXIT MONITOR')
 
@@ -1994,6 +2017,7 @@ def ask_set_content(silent=False, defer_scan=False):
 
 
 ANCORA_QUI = False
+DURATA_FINESTRA_FILM = 30
 
 # nell'ordine dell'impostazione next_ep_type: le tre viste di S4Me e poi le tre di Up Next
 VISTE = ['NextDialog', 'NextDialogExtended', 'NextDialogCompact', 'NextDialogUpNextClassic', 'NextDialogUpNextSimple',
@@ -2071,6 +2095,31 @@ def next_dialog_preview(stile):
         finestra.close()
     finally:
         ANCORA_QUI = False
+
+
+def _chiedi_film(stile, in_riproduzione):
+    # finestra del film successivo: a differenza degli episodi parte solo se si sceglie "Guarda ora". Senza risposta si
+    # chiude dopo DURATA_FINESTRA_FILM secondi e il film continua, cosi non si perdono le scene dopo i titoli di coda
+    global ANCORA_QUI
+    ANCORA_QUI = False
+    finestra = finestra_successivo(stile)
+    if not finestra.upnext and stile != 1:
+        # le viste di S4Me mettono sul pulsante i secondi alla fine: qui il titolo, o niente nella vista compatta
+        try:
+            finestra.getControl(3012).setLabel(INFO['title'] if stile != 2 else '')
+        except Exception:
+            logger.debug('film successivo: testo del pulsante non cambiato')
+    fine = time.time() + DURATA_FINESTRA_FILM
+    while in_riproduzione() and not finestra.is_exit() and time.time() < fine:
+        resto = fine - time.time()
+        finestra.set_remaining(resto)
+        finestra.set_endtime(0)
+        finestra.set_progress(resto * 100.0 / DURATA_FINESTRA_FILM)
+        xbmc.sleep(100)
+    if finestra.is_exit():
+        return finestra.continuewatching
+    finestra.close()
+    return False
 
 
 def _di_fila(item, numero=None):
@@ -2166,9 +2215,14 @@ class NextDialog(xbmcgui.WindowXMLDialog):
         else: img = filetools.join(config.get_runtime_path(), "resources", "noimage.png")
         self.setProperty("next_img", img)
         self.setProperty("title", info["tvshowtitle"])
-        ep_title = '{}x{:02d}'.format(info['season'], info["episode"])
-        if info.get("title",''):
-            ep_title += ' - ' + info["title"]
+        if info.get('film'):
+            # le finestre lo mostrano al posto del conto alla rovescia: il film non parte da solo
+            self.setProperty('film', 'Film successivo')
+            ep_title = info['title']
+        else:
+            ep_title = '{}x{:02d}'.format(info['season'], info["episode"])
+            if info.get("title",''):
+                ep_title += ' - ' + info["title"]
         self.setProperty("ep_title", ep_title)
         self.durata = info.get('duration') or 0
         if self.upnext:

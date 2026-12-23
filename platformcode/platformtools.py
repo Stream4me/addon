@@ -320,6 +320,7 @@ def render_items(itemlist, parent_item):
         return
 
     logger.debug('START renderItems')
+    inizio = time.time()
     thumb_type = config.get_setting('video_thumbnail_type')
     from platformcode import shortcuts
     _handle = int(sys.argv[1])
@@ -366,14 +367,17 @@ def render_items(itemlist, parent_item):
         if item.infoLabels.get('clearart'): art['clearart'] = item.infoLabels['clearart']
         if item.infoLabels.get('banner'): art['banner'] = item.infoLabels['banner']
         if item.infoLabels.get('disc'): art['disc'] = item.infoLabels['disc']
-        # film ed episodi: icona da finire in tutti i modi. Serie e stagioni: stato solo con il database locale
-        # o con la ripresa da Trakt
+        # icone da finire: solo con il database locale o con la ripresa da Trakt
+        if (not item.folder or item.infoLabels.get('mediatype') == 'movie') and is_watched_local(item):
+            item.infoLabels['playcount'] = 1                 # visto salvato su questo dispositivo: la spunta di Kodi
         if not item.folder:
-            set_resume_point(listitem, item)
-            if is_watched_local(item):                       # video senza TMDB gia visto: la spunta di Kodi
-                item.infoLabels['playcount'] = 1
+            if resume_status_icons() or item.trakt_pausa:
+                set_resume_point(listitem, item)
         elif resume_status_icons():
-            set_show_progress(listitem, item)
+            if item.infoLabels.get('mediatype') == 'movie':
+                set_film_progress(listitem, item)
+            else:
+                set_show_progress(listitem, item)
 
         listitem.setArt(art)
 
@@ -447,7 +451,19 @@ def render_items(itemlist, parent_item):
     #     xbmc.executebuiltin('Container.SetViewMode(%s)' % mode)
 
     from core import db; db.close()
+    # quando sono stati letti i punti di visione di questa lista (trakt_tools.refresh_after_stop)
+    xbmcgui.Window(10000).setProperty('s4me.lista_disegnata', str(inizio))
     logger.debug('END renderItems')
+
+
+def end_loading(item):
+    """
+    Una voce cartella fa partire un video invece di un elenco (i film degli elenchi anime): si chiude subito il
+    caricamento, altrimenti Kodi lo tiene aperto per tutto il video, allo stop scarta le ricariche della lista e a volte
+    riapre il film da solo.
+    """
+    if len(sys.argv) > 1 and int(sys.argv[1]) >= 0 and not item.strm_path:
+        xbmcplugin.endOfDirectory(int(sys.argv[1]), succeeded=False, updateListing=False, cacheToDisc=False)
 
 
 def viewmodeMonitor():
@@ -492,7 +508,11 @@ def getCurrentView(item=None, parent_item=None):
 
     addons = 'addons' if config.get_setting('touch_view') else ''
 
-    if parent_item.action == 'findvideos' or (parent_item.action in ['channel_search', 'new_search'] and parent_item.infoLabels['tmdb_id']):
+    if parent_item.action == 'continua_guardare':
+        # film ed episodi insieme: "videos". Senza un tipo Kodi mette la copertina al posto dello stato di visione
+        return 'episode', 'videos'
+
+    elif parent_item.action == 'findvideos' or (parent_item.action in ['channel_search', 'new_search'] and parent_item.infoLabels['tmdb_id']):
         return 'server', addons
 
     elif parent_item.action == 'mainlist':
@@ -853,8 +873,8 @@ def set_context_commands(item, item_url, parent_item, **kwargs):
             context_commands.append(('Opzioni Trakt S4Me', "RunPlugin(%s?%s&%s)" % (sys.argv[0], item_url, 'channel=trakt_tools&action=opzioni_trakt')))
         if item.contentType in ['movie', 'episode'] and config.get_setting('autoplay'):
             context_commands.append((config.get_localized_string(70192), "RunPlugin(%s?%s&%s)" % (sys.argv[0], item_url, 'disableAutoplay=true')))
-        # video senza TMDB (RaiPlay, Mediaset...): la spunta e' nella tabella resume_local e i comandi di Kodi non la cambiano
-        if not item.folder and local_resume_key(item):
+        # spunte salvate su questo dispositivo (tabella resume_local): i comandi di Kodi non le cambiano
+        if (not item.folder or item.infoLabels.get('mediatype') == 'movie') and chiavi_visto(item):
             visto = is_watched_local(item)
             context_commands.append(('Segna come non visto' if visto else 'Segna come visto',
                                      "RunPlugin(%s?%s&%s)" % (sys.argv[0], item_url, 'action=local_watched&local_watched=%d' % (0 if visto else 1))))
@@ -1870,26 +1890,67 @@ def get_local_resume(key):
         return {}
 
 
+def chiave_visto(item):
+    """
+    Chiave di film ed episodi TMDB visti, nella tabella resume_local: con il database locale la spunta non arriva da
+    nessun'altra parte. Vuota se il titolo non ha un id TMDB o un numero.
+    """
+    info = item.infoLabels or {}
+    ID = info.get('tmdb_id')
+    if not ID or item.nextPage:
+        return ''
+    # come set_played_time: conta il numero dell'episodio, il tipo a volte e' quello della serie (canale TMDB)
+    if info.get('episode'):
+        return 'tmdb:%s:%s' % (ID, chiave_episodio(item, info.get('season', 0), info['episode']))
+    if info.get('mediatype') == 'movie' or item.contentType == 'movie':
+        return 'tmdb:%s' % ID
+    return ''
+
+
+def chiavi_visto(item):
+    # chiavi da guardare per la spunta di un titolo, nessuna se la spunta arriva da altro (Trakt, videoteca)
+    from core import trakt_tools
+    locale = trakt_tools.resume_mode() == 1
+    chiavi = []
+    if local_resume_key(item):
+        # senza database locale restano solo le spunte dei canali che le avevano gia
+        if resume_status_icons() or item.channel in ['raiplay', 'mediasetplay']:
+            chiavi.append(local_resume_key(item))
+    elif locale and not config.get_setting('trakt_sync') and item.channel != 'videolibrary' and not item.strm_path:
+        chiave = chiave_visto(item)
+        if chiave:
+            chiavi.append(chiave)
+            if _ha_copia(item):
+                chiavi.append(str(item.resume_id))           # titolo anime salvato con l'indirizzo del sito
+    return chiavi
+
+
+def _ha_copia(item):
+    # il punto di un titolo con id TMDB si salva anche con l'indirizzo sul sito. ToonItalia puo averne uno solo per tutta
+    # la serie: li vale solo per i film
+    return bool(item.resume_id) and (item.contentType == 'movie' or item.channel != 'toonitalia')
+
+
 def is_watched_local(item):
-    key = local_resume_key(item)
-    return bool(key and get_local_resume(key).get('watched'))
+    return any(get_local_resume(key).get('watched') for key in chiavi_visto(item))
 
 
 def set_local_watched(item, watched):
-    # voce "Segna come visto / non visto" del menu contestuale per i video senza TMDB
-    key = local_resume_key(item)
-    if not key:
+    # voce "Segna come visto / non visto" del menu contestuale, per le spunte salvate su questo dispositivo
+    chiavi = chiavi_visto(item)
+    if not chiavi:
         return
     from core import db
     try:
-        entry = get_local_resume(key)
         if watched:
-            entry['watched'] = 1
-            entry['time'] = 0.0                              # visto: niente punto di ripresa, come a fine visione
+            # niente punto di ripresa, come a fine visione
+            set_played_time(item.clone(played_time=0, playcount=1))
         else:
-            entry.pop('watched', None)
-        entry['date'] = time.time()
-        db['resume_local'][key] = entry
+            for key in chiavi:
+                entry = get_local_resume(key)
+                if entry.pop('watched', None):
+                    entry['date'] = time.time()
+                    db['resume_local'][key] = entry
     except Exception:
         import traceback
         logger.error(traceback.format_exc())
@@ -1968,6 +2029,14 @@ def get_duration(item):
     if duration > 0 or not ID:
         return duration
 
+    try:
+        # letta dal player all'ultima visione, con il database locale: nessuna richiesta a TMDB
+        duration = float(get_local_resume(chiave_visto(item)).get('total') or 0)
+    except (TypeError, ValueError):
+        duration = 0
+    if duration > 0:
+        return duration
+
     movie = info.get('mediatype') == 'movie'
     key = (ID, None if movie else info.get('season'), None if movie else info.get('episode'))
     if key not in _durations:
@@ -1991,6 +2060,8 @@ def get_duration(item):
 
 
 def resume_status_icons():
+    # "Senza database locale" (impostazione resume_store) e' come la stable: il punto si salva e si chiede se riprendere,
+    # ma negli elenchi non c'e' nessuna icona
     from core import trakt_tools
     return trakt_tools.status_icons()
 
@@ -2018,13 +2089,42 @@ def set_show_progress(listitem, item):
             listitem.setProperty(name, str(value))
 
 
+def punto_film(item):
+    # secondi del punto di ripresa. Un titolo degli elenchi anime (film, "Ultimi Episodi") puo avere un id TMDB che, aperta
+    # la pagina, non risulta sicuro: se con quell'id non c'e niente vale il punto salvato con l'indirizzo del sito (resume_id)
+    from core import db
+    punto = float(get_played_time(item) or 0)
+    if punto <= 30 and _ha_copia(item):
+        info = item.infoLabels
+        salvato = db['viewed'].get(info.get('tmdb_id'))
+        if info.get('episode'):
+            salvato = salvato.get(chiave_episodio(item, info.get('season', 0), info['episode'])) if isinstance(salvato, dict) else None
+        if salvato is None:
+            punto = float(get_local_resume(str(item.resume_id)).get('time') or 0)
+    return punto
+
+
+def set_film_progress(listitem, item):
+    """
+    Film che negli elenchi e' una cartella (canali anime: si apre prima la pagina). Per le cartelle Kodi non guarda il
+    punto di ripresa ma questi numeri, gli stessi delle serie in corso.
+    """
+    try:
+        if item.infoLabels.get('playcount') or punto_film(item) <= 30:
+            return
+    except (TypeError, ValueError):
+        return
+    for name, value in (('watchedepisodes', '0'), ('inprogressepisodes', '1'), ('totalepisodes', '1')):
+        listitem.setProperty(name, value)
+
+
 def set_resume_point(listitem, item):
     """
     Passa a Kodi il punto di ripresa. Serve anche la durata: senza, Kodi non considera il video iniziato
     e non mostra l'icona da finire. La durata e' quella dei dati del titolo, puo' differire dal video reale.
     """
     try:
-        played_time = float(get_played_time(item) or 0)
+        played_time = punto_film(item)
     except (TypeError, ValueError):
         return
     if played_time <= 30:                                    # stessa soglia di resume_playback
@@ -2043,7 +2143,11 @@ def set_played_time(item):
     played_time = item.played_time
 
     key = local_resume_key(item)
-    if key:
+    # film e "Ultimi Episodi" degli elenchi anime: l'id TMDB puo arrivare solo aprendo la pagina, quindi il punto si salva
+    # anche con l'indirizzo del sito, l'unico che l'elenco conosce
+    copia = not key and _ha_copia(item)
+    if key or copia:
+        key = key or str(item.resume_id)
         # tabella a parte: viewed e viewed_time sono per id TMDB e li usa anche la sincronizzazione con Trakt
         try:
             entry = get_local_resume(key)
@@ -2052,13 +2156,16 @@ def set_played_time(item):
                 entry['total'] = float(item.total_time)
             if item.playcount:
                 entry['watched'] = 1                         # resta visto anche se lo si riguarda a meta
+            if copia:
+                entry['copia'] = 1                           # gia contato in viewed
             entry['date'] = time.time()
             db['resume_local'][key] = entry
         except Exception:
             import traceback
             logger.error(traceback.format_exc())
-        db.close()
-        return
+        if not copia:
+            db.close()
+            return
 
     if not item.infoLabels:
         return
@@ -2069,6 +2176,21 @@ def set_played_time(item):
 
     s = item.infoLabels.get('season', 0)
     e = item.infoLabels.get('episode')
+
+    from core import trakt_tools
+    visto = chiave_visto(item) if trakt_tools.resume_mode() == 1 else ''
+    if visto and (item.playcount or item.total_time):
+        try:
+            entry = get_local_resume(visto)
+            if item.total_time:
+                entry['total'] = float(item.total_time)      # durata vera: l'icona da finire non la chiede a TMDB
+            if item.playcount:
+                entry['watched'] = 1
+            entry['date'] = time.time()
+            db['resume_local'][visto] = entry
+        except Exception:
+            import traceback
+            logger.error(traceback.format_exc())
 
     try:
         if e:

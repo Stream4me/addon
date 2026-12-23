@@ -6,5 +6,14 @@
     "thumbnail": "animesaturn.png",
     "banner": "animesaturn.png",
     "categories": ["anime", "movie"],
-    "settings": []
+    "settings": [
+    {
+      "id": "continua_guardare",
+      "type": "bool",
+      "label": "Mostra Continua a guardare nel menu",
+      "default": false,
+      "enabled": true,
+      "visible": true
+    }
+    ]
 }

@@ -48,6 +48,34 @@
 			]
         },
         {
+            "id": "film_successivo",
+            "type": "bool",
+            "label": "Film successivo nelle collezioni",
+            "default": false,
+            "enabled": true,
+            "visible": true
+        },
+        {
+            "id": "film_successivo_minuti",
+            "type": "list",
+            "label": "Mostra la finestra del film successivo",
+            "default": 4,
+            "enabled": "eq(-1,true)",
+            "visible": true,
+            "lvalues": [
+                "1 minuto dalla fine",
+                "2 minuti dalla fine",
+                "3 minuti dalla fine",
+                "4 minuti dalla fine",
+                "5 minuti dalla fine",
+                "6 minuti dalla fine",
+                "7 minuti dalla fine",
+                "8 minuti dalla fine",
+                "9 minuti dalla fine",
+                "10 minuti dalla fine"
+            ]
+        },
+        {
             "id": "include_in_global_search",
             "type": "bool",
             "label": "Includi in Ricerca Globale",

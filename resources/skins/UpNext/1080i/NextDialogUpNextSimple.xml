@@ -62,7 +62,27 @@
                         <control type="button" id="11">
                             <label>    $ADDON[plugin.video.s4me 707453]</label>
                             <onclick>SendClick(3012)</onclick>
-                            <visible>!Integer.IsGreater(Window.Property(remaining),59)</visible>
+                            <visible>!Integer.IsGreater(Window.Property(remaining),59) + String.IsEmpty(Window.Property(film))</visible>
+                            <height>56</height>
+                            <width min="50">auto</width>
+                            <font>font20_title</font>
+                            <textoffsetx>55</textoffsetx>
+                            <textcolor>ddffffff</textcolor>
+                            <focusedcolor>eeffffff</focusedcolor>
+                            <selectedcolor>ddffffff</selectedcolor>
+                            <shadowcolor>22000000</shadowcolor>
+                            <aligny>center</aligny>
+                            <align>center</align>
+                            <texturefocus border="10" colordiffuse="FF172A91">upnext/button.png</texturefocus>
+                            <texturenofocus border="10" colordiffuse="FF212121">upnext/button.png</texturenofocus>
+                            <alttexturefocus border="10" colordiffuse="FF172A91">upnext/button.png</alttexturefocus>
+                            <alttexturenofocus border="10" colordiffuse="FF212121">upnext/button.png</alttexturenofocus>
+                            <pulseonselect>no</pulseonselect>
+                        </control>
+                        <control type="button" id="12">
+                            <label>    $ADDON[plugin.video.s4me 707385]: $INFO[Window.Property(title)]</label>
+                            <onclick>SendClick(3012)</onclick>
+                            <visible>!String.IsEmpty(Window.Property(film))</visible>
                             <height>56</height>
                             <width min="50">auto</width>
                             <font>font20_title</font>

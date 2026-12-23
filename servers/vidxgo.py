@@ -39,7 +39,8 @@ POLL = 1
 
 _PROXY = {'server': None, 'port': 0, 'base': '', 'imdb': '', 'fresh_query': '',
           'dur': 0, 't0': 0.0, 'last_hb': 0.0, 'expire_ms': 0,
-          'hb_type': 'movie', 'last_req': 0.0, 'richieste': 0, 'embed_url': ''}
+          'hb_type': 'movie', 'last_req': 0.0, 'richieste': 0, 'embed_url': '', 'codice': '', 'fisso': False,
+          'rinnovo': 0.0}
 _HB = {'sid': '', 'ck': '', 'ck_at': 0.0}
 _PAGINA = {}  # indirizzo del player -> codice della pagina (PAGE_PS), serve a chiedere il token
 _CACHE = {}  # path della playlist -> (istante, content-type, corpo riscritto)
@@ -272,12 +273,27 @@ def _nella_finestra(percorso):
     return pos is not None and pos <= i <= pos + ANTICIPO
 
 
+def _remoto(percorso):
+    """Indirizzo sul server video di un percorso del proxy. Con i link a codice conta solo il nome del file:
+    il codice cambia a ogni rinnovo, i percorsi dati a Kodi restano gli stessi."""
+    if _PROXY['codice']:
+        return '%s/%s/%s' % (_PROXY['base'], _PROXY['codice'], percorso.rsplit('/', 1)[-1])
+    return _PROXY['base'] + percorso + (('?' + _PROXY['fresh_query']) if _PROXY['fresh_query'] else '')
+
+
+def _da_rinnovare(stato):
+    # un token scaduto viene rifiutato, un codice scaduto puo' non esistere piu' (404, 410). Se pero' il codice e'
+    # appena stato rinnovato manca proprio il file: inutile chiederne un altro
+    return stato in (403, 429) or (bool(_PROXY['codice']) and stato in (404, 410)
+                                   and time.time() - _PROXY['rinnovo'] > REFRESH_GRACE)
+
+
 def _scarica_pezzo(percorso):
-    url = _PROXY['base'] + percorso + (('?' + _PROXY['fresh_query']) if _PROXY['fresh_query'] else '')
+    url = _remoto(percorso)
     r = _sessione().get(url, timeout=TIMEOUT_SEGMENTI)
-    if r.status_code in (403, 429) and _PROXY.get('embed_url') and time.time() - _PROXY['t0'] > REFRESH_GRACE:
+    if _da_rinnovare(r.status_code) and _PROXY.get('embed_url') and time.time() - _PROXY['t0'] > REFRESH_GRACE:
         if _refresh_token():
-            url = _PROXY['base'] + percorso + '?' + _PROXY['fresh_query']
+            url = _remoto(percorso)
             r = _sessione().get(url, timeout=TIMEOUT_SEGMENTI)
     if r.status_code != 200:
         raise IOError('HTTP %d' % r.status_code)
@@ -364,11 +380,11 @@ def _start_proxy():
 
         def _scarica(self, url, headers, rt):
             r = _sessione().get(url, headers=headers, timeout=rt, stream=True)
-            if r.status_code in (403, 429) and _PROXY.get('embed_url') and \
+            if _da_rinnovare(r.status_code) and _PROXY.get('embed_url') and \
                     time.time() - _PROXY['t0'] > REFRESH_GRACE:
                 r.close()
                 if _refresh_token():
-                    url = _PROXY['base'] + self.path.partition('?')[0] + '?' + _PROXY['fresh_query']
+                    url = _remoto(self.path.partition('?')[0])
                     r = _sessione().get(url, headers=headers, timeout=rt, stream=True)
             return r
 
@@ -403,9 +419,7 @@ def _start_proxy():
                     except (ConnectionResetError, BrokenPipeError, ConnectionAbortedError):
                         pass
                     return
-            url = _PROXY['base'] + path
-            if _PROXY['fresh_query']:
-                url += '?' + _PROXY['fresh_query']
+            url = _remoto(path)
             h = {'Range': self.headers['Range']} if self.headers.get('Range') and not playlist else {}
             try:
                 r = self._scarica(url, h, TIMEOUT_PLAYLIST if playlist else TIMEOUT_SEGMENTI)
@@ -484,6 +498,9 @@ _ATOB_RE = re.compile(r"atob\(\s*['\"]([^'\"]+)['\"]\s*\)")
 # 1) POST /bt/<id> con il codice della pagina -> biglietto usa e getta  2) GET /t/<id> con il biglietto -> token.
 # Se il biglietto manca serve la prova "ck", chiesta con un heartbeat po=1 (nessuna visione registrata).
 # Durante la visione il token si rinnova con GET /t/<id> e il token in uso.
+# Dal 22/12/2026 il player chiede i link a codice (X-Opq): il token e' un codice che sta nel percorso,
+# https://<server>/<codice>/<file>, al posto di t= ed e=. I link con il token nella query rispondono 404.
+_CODICE_RE = re.compile(r'^(https?://[^/]+)/([a-z2-7]{40,90})/[A-Za-z0-9._-]+$')
 
 def _percorso_token():
     return '/t/' + urllib.parse.urlparse(_PROXY['embed_url']).path.strip('/')
@@ -530,8 +547,15 @@ def _usa_token(dati):
     """Mette nel query dell'indirizzo il token e la scadenza ricevuti, come il player (signUrl)."""
     if not dati or not dati.get('url') or not dati.get('expire'):
         return False
+    m = _CODICE_RE.match(dati['url'])
+    if m:
+        if not _PROXY['fisso']:
+            _PROXY['base'] = m.group(1)  # il rinnovo puo' spostare il video su un altro server
+        _PROXY.update(codice=m.group(2), token=m.group(2), fresh_query='', expire_ms=int(dati['expire']),
+                      rinnovo=time.time())
+        return True
     m = re.search(r'[?&]t=([^&]+)', dati['url'])
-    if not m:
+    if not m or _PROXY['codice']:
         return False
     q = _PROXY['fresh_query'] or urllib.parse.urlparse(dati['url']).query
     tk = urllib.parse.quote(urllib.parse.unquote(m.group(1)), safe='')
@@ -559,6 +583,7 @@ def _biglietto_token():
     else:
         h = {'X-Pt': ps, 'X-Ck': _HB['ck'], 'X-Cs': cs}
     try:
+        h['X-Opq'] = '1'
         r = httptools.downloadpage(url, headers=_intestazioni(h), timeout=TIMEOUT_PLAYLIST[1], alfa_s=True)
     except Exception:
         return False
@@ -583,7 +608,7 @@ def _ruota_token():
     try:
         r = httptools.downloadpage(HOST + _percorso_token(),
                                    headers=_intestazioni({'X-Ck': _HB['ck'], 'X-Cs': _HB['sid'],
-                                                          'X-Tk': _PROXY['token']}),
+                                                          'X-Tk': _PROXY['token'], 'X-Opq': '1'}),
                                    timeout=TIMEOUT_PLAYLIST[1], alfa_s=True)
         if _usa_token(_leggi_json(r)):
             return True
@@ -745,20 +770,30 @@ def _leggi_embed(page_url, controllo=False):
     return esito
 
 
-def _server_video_raggiungibile(stream_url):
-    """La pagina indica un solo server video per titolo, e a volte e' un server spento o non
-    raggiungibile: Kodi resterebbe ad aspettare a vuoto. Conta solo l'errore di connessione."""
-    try:
-        r = _sessione().get(stream_url, timeout=TIMEOUT_PLAYLIST, stream=True)
-        r.close()
-        return True
-    except Exception as e:
-        import requests
-        if isinstance(e, requests.exceptions.ConnectionError):
-            logger.error('vidxgo: server video %s non raggiungibile'
-                         % urllib.parse.urlparse(stream_url).netloc)
-            return False
-        return True
+def _scegli_server(pagina, percorso):
+    """Il server indicato con il token e, se non risponde, quello scritto nella pagina. False se nessuno dei due e'
+    raggiungibile: Kodi resterebbe ad aspettare a vuoto."""
+    raggiunto, indicato = None, _PROXY['base']
+    for base in dict.fromkeys((indicato, pagina)):
+        _PROXY['base'] = base
+        try:
+            r = _sessione().get(_remoto(percorso), timeout=TIMEOUT_PLAYLIST, stream=True)
+            r.close()
+        except Exception as e:
+            import requests
+            if isinstance(e, requests.exceptions.ConnectionError):
+                logger.error('vidxgo: server video %s non raggiungibile' % urllib.parse.urlparse(base).netloc)
+            else:
+                raggiunto = raggiunto or base  # collegato ma lento: Kodi puo' comunque aspettarlo
+            continue
+        if r.status_code == 200:
+            _PROXY['fisso'] = base != indicato
+            return True
+        logger.error('vidxgo: server video %s, risposta %d' % (urllib.parse.urlparse(base).netloc, r.status_code))
+        raggiunto = raggiunto or base
+    if raggiunto:
+        _PROXY['base'] = raggiunto
+    return bool(raggiunto)
 
 
 def test_video_exists(page_url):
@@ -768,8 +803,6 @@ def test_video_exists(page_url):
             if not url:
                 if codice in (404, 410):
                     return False, 'Contenuto non disponibile su vidxgo'
-                return False, MSG_CDN
-            if not _server_video_raggiungibile(url):
                 return False, MSG_CDN
     except Exception:
         logger.error('vidxgo test_video_exists: ' + traceback.format_exc()[-150:])
@@ -790,7 +823,7 @@ def get_video_url(page_url, premium=False, user='', password='', video_password=
         _PROXY.update(imdb=parti[0], dur=0, embed_url=page_url, expire_ms=scadenza,
                       fresh_query=u.query, base=u.scheme + '://' + u.netloc,
                       hb_type='series' if len(parti) >= 3 and parti[1].isdigit() and parti[2].isdigit() else 'movie',
-                      t0=time.time(), last_hb=time.time())
+                      t0=time.time(), last_hb=time.time(), codice='', fisso=False)
         _HB['sid'] = str(uuid.uuid4())
         _HB['ck'] = ''
         _PROXY['token'] = ''
@@ -799,7 +832,9 @@ def get_video_url(page_url, premium=False, user='', password='', video_password=
             if not _primo_token():
                 logger.error('vidxgo: token del video non ottenuto')
                 return []
-            logger.info('vidxgo: token del video ottenuto')
+            logger.info('vidxgo: token del video ottenuto%s' % (' (link a codice)' if _PROXY['codice'] else ''))
+        if not _scegli_server(u.scheme + '://' + u.netloc, u.path):
+            return []
         port = _start_proxy()
         if not port:
             return []

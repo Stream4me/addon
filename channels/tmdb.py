@@ -5,7 +5,7 @@
 # Mostra le categorie di TMDB (film e serie) e al click riproduce subito: il video si chiede direttamente ai player
 # raggiungibili da un id (VixSrc con l'id TMDB, vidxgo con l'id IMDb), senza cercare il titolo nei siti.
 # I riferimenti sono solo id, quindi il canale non dipende dai domini dei siti e i widget non si rompono.
-# Per gli anime si aggiungono i server trovati per id AniList o MyAnimeList dal modulo tmdb_anime (facoltativo).
+# Per gli anime si aggiungono i server di AnimeUnity trovati per titolo e data dal modulo tmdb_anime (facoltativo).
 # Tutto il resto lo fa S4Me: autoplay o finestra dei server, e "Cerca negli altri canali" dal menu contestuale.
 
 import sys
@@ -1829,7 +1829,7 @@ def search(item, text):
 # Collezioni (le saghe di TMDB). TMDB non ha un elenco di tutte le collezioni: si cercano per nome, oppure si apre
 # quella a cui appartiene un film dal menu contestuale. Una chiamata per ricerca e una per collezione.
 
-def _parti_collezione(item, id_collezione):
+def _parti_collezione(item, id_collezione, avvisa=True):
     itemlist = []
     try:
         dati = tmdb.Tmdb.get_json(_tmdb('collection/%s' % id_collezione)) or {}
@@ -1841,9 +1841,34 @@ def _parti_collezione(item, id_collezione):
         el = _elemento(r, 'movie', item)
         if el:
             itemlist.append(el)
-    if not itemlist:
+    if not itemlist and avvisa:
         platformtools.dialog_notification('TMDb', 'Collezione vuota')
     return itemlist
+
+
+def _con_film_successivo(itemlist, id_collezione, nome):
+    # impostazione "Film successivo nelle collezioni": i film ricordano la collezione da cui si aprono. Da spenta gli
+    # item restano quelli di sempre: cambiarli cambierebbe l'indirizzo con cui Kodi ricorda i film visti
+    if config.get_setting('film_successivo', 'tmdb'):
+        for el in itemlist:
+            el.collezione_aperta = str(id_collezione)
+            el.nome_collezione = nome or ''
+    return itemlist
+
+
+def film_successivo(item):
+    # chiamata da next_episode.py quando parte un film aperto da una collezione: il film uscito dopo, None se era
+    # l'ultimo o se il prossimo non e ancora uscito
+    attuale = str(item.infoLabels.get('tmdb_id') or item.tmdb)
+    film = _parti_collezione(Item(channel=item.channel), item.collezione_aperta, avvisa=False)
+    posizione = [str(f.tmdb) for f in film].index(attuale) + 1
+    if posizione >= len(film):
+        return None
+    prossimo = film[posizione]
+    if not prossimo.data_uscita or prossimo.data_uscita > datetime.now().strftime('%Y-%m-%d'):
+        return None
+    return _con_film_successivo([prossimo], item.collezione_aperta, item.nome_collezione)[0].clone(
+        action='findvideos', auto_next=True)
 
 
 # Collezioni, studi, reti e parole chiave: come TMDb Helper usano le esportazioni giornaliere ufficiali di TMDB (id e
@@ -2001,7 +2026,7 @@ def cerca_collezioni(item):
 
 def collezione(item):
     logger.debug()
-    return _parti_collezione(item, item.collezione)
+    return _con_film_successivo(_parti_collezione(item, item.collezione), item.collezione, item.nome_lista)
 
 
 def collezione_del_film(item):
@@ -2017,7 +2042,7 @@ def collezione_del_film(item):
     if not raccolta.get('id'):
         platformtools.dialog_notification('TMDb', 'Questo film non fa parte di una collezione')
         return []
-    return _parti_collezione(item, raccolta['id'])
+    return _con_film_successivo(_parti_collezione(item, raccolta['id']), raccolta['id'], raccolta.get('name'))
 
 
 def _persone_da_risultati(item, risultati):
@@ -2661,7 +2686,7 @@ def findvideos(item):
     from platformcode import next_episode
     next_episode.registra(item)
     server = _diretti(item)
-    # anime: scheda trovata per id (modulo tmdb_anime, lista vuota per gli altri titoli), poi stesso controllo dei server.
+    # anime: scheda trovata per titolo e data (modulo tmdb_anime, lista vuota per gli altri titoli), poi stesso controllo dei server.
     # Si aggiungono dopo i player diretti, che sono in elenco anche quando non hanno il titolo.
     # Prima la versione doppiata in italiano; la sottotitolata solo se quella manca o il suo server non e valido
     server += _server_validi(_da_anime(item, 'ITA')) or _server_validi(_da_anime(item, 'Sub-ITA'))

@@ -918,6 +918,11 @@ def menu(func):
 
         # Main options
         itemlist = []
+        if not global_search:
+            from platformcode import next_episode
+            if next_episode.ha_continua(item.channel):
+                itemlist.append(Item(channel=item.channel, action='continua_guardare', title=typo('Continua a guardare', 'bold'),
+                                     thumbnail=thumb('tvshow_on_the_air')))
 
         for name in listUrls:
             dictUrl[name] = args.get(name, None)

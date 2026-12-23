@@ -18,6 +18,12 @@ except:
 from platformcode import config, logger
 
 logger.info("init...")
+if len(sys.argv) > 1 and sys.argv[1] != '-1':
+    # Kodi sta chiedendo una lista: chi vuole ridisegnarla dopo uno stop deve sapere che e' gia partita
+    # (trakt_tools.refresh_after_stop)
+    import time
+    import xbmcgui
+    xbmcgui.Window(10000).setProperty('s4me.lista_chiesta', str(time.time()))
 
 librerias = xbmc.translatePath(os.path.join(config.get_runtime_path(), 'lib'))
 sys.path.insert(0, librerias)

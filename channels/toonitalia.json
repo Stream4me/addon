@@ -8,7 +8,16 @@
   "categories": ["tvshow", "movie", "vos", "anime"],
   "not_active":["include_in_newest_peliculas", "include_in_newest_series"],
   "default_off":["include_in_newest"],
-  "settings": [],
+  "settings": [
+    {
+      "id": "continua_guardare",
+      "type": "bool",
+      "label": "Mostra Continua a guardare nel menu",
+      "default": false,
+      "enabled": true,
+      "visible": true
+    }
+  ],
   "tiny": true
 
 }
