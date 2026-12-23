@@ -29,6 +29,8 @@
                     <width>75%</width>
                     <!-- Buttons -->
                     <control type="button" id="3012">
+                        <onup>3016</onup>
+                        <ondown>3016</ondown>
                         <left>-1000</left>
                         <top>-1000</top>
                         <height>1</height>
@@ -40,9 +42,33 @@
                         <itemgap>10</itemgap>
                         <align>left</align>
                         <control type="button" id="10">
+                            <onup>3016</onup>
+                            <ondown>3016</ondown>
                             <label>    $ADDON[plugin.video.s4me 707457]</label>
                             <onclick>SendClick(3012)</onclick>
-                            <visible>Integer.IsGreater(Window.Property(remaining),59)</visible>
+                            <visible>Integer.IsGreater(Window.Property(remaining),59) + String.IsEmpty(Window.Property(prossimo_film))</visible>
+                            <height>56</height>
+                            <width min="50">auto</width>
+                            <font>font20_title</font>
+                            <textoffsetx>55</textoffsetx>
+                            <textcolor>ddffffff</textcolor>
+                            <focusedcolor>eeffffff</focusedcolor>
+                            <selectedcolor>ddffffff</selectedcolor>
+                            <shadowcolor>22000000</shadowcolor>
+                            <aligny>center</aligny>
+                            <align>center</align>
+                            <texturefocus border="10" colordiffuse="FF172A91">upnext/button.png</texturefocus>
+                            <texturenofocus border="10" colordiffuse="FF212121">upnext/button.png</texturenofocus>
+                            <alttexturefocus border="10" colordiffuse="FF172A91">upnext/button.png</alttexturefocus>
+                            <alttexturenofocus border="10" colordiffuse="FF212121">upnext/button.png</alttexturenofocus>
+                            <pulseonselect>no</pulseonselect>
+                        </control>
+                        <control type="button" id="13">
+                            <onup>3016</onup>
+                            <ondown>3016</ondown>
+                            <label>    $INFO[Window.Property(prossimo_film)] [COLOR FF12A0C7]$INFO[Window.Property(remaining_time)][/COLOR]</label>
+                            <onclick>SendClick(3012)</onclick>
+                            <visible>!String.IsEmpty(Window.Property(prossimo_film))</visible>
                             <height>56</height>
                             <width min="50">auto</width>
                             <font>font20_title</font>
@@ -60,9 +86,11 @@
                             <pulseonselect>no</pulseonselect>
                         </control>
                         <control type="button" id="11">
+                            <onup>3016</onup>
+                            <ondown>3016</ondown>
                             <label>    $ADDON[plugin.video.s4me 707453]</label>
                             <onclick>SendClick(3012)</onclick>
-                            <visible>!Integer.IsGreater(Window.Property(remaining),59) + String.IsEmpty(Window.Property(film))</visible>
+                            <visible>!Integer.IsGreater(Window.Property(remaining),59) + String.IsEmpty(Window.Property(film)) + String.IsEmpty(Window.Property(prossimo_film))</visible>
                             <height>56</height>
                             <width min="50">auto</width>
                             <font>font20_title</font>
@@ -80,6 +108,8 @@
                             <pulseonselect>no</pulseonselect>
                         </control>
                         <control type="button" id="12">
+                            <onup>3016</onup>
+                            <ondown>3016</ondown>
                             <label>    $ADDON[plugin.video.s4me 707385]: $INFO[Window.Property(title)]</label>
                             <onclick>SendClick(3012)</onclick>
                             <visible>!String.IsEmpty(Window.Property(film))</visible>
@@ -100,6 +130,8 @@
                             <pulseonselect>no</pulseonselect>
                         </control>
                         <control type="button" id="3013">
+                            <onup>3016</onup>
+                            <ondown>3016</ondown>
                             <label>$ADDON[plugin.video.s4me 707450]</label>
                             <height>56</height>
                             <width min="50">auto</width>
@@ -139,6 +171,32 @@
         </control>
         <control type="progress" id="3014">
             <visible>false</visible>
+        </control>
+        <!-- Salta titoli di coda, solo con il film successivo: due finestre insieme non sono cliccabili (skip_intro.py) -->
+        <control type="group">
+            <right>60</right>
+            <bottom>90</bottom>
+            <width>340</width>
+            <height>64</height>
+            <visible>!String.IsEmpty(Window.Property(salta))</visible>
+            <control type="button" id="3016">
+                <label>$INFO[Window.Property(salta)]</label>
+                <width>340</width>
+                <height>64</height>
+                <font>font30_title</font>
+                <onup>20</onup>
+                <ondown>20</ondown>
+                <onleft>20</onleft>
+                <onright>20</onright>
+                <textcolor>ddffffff</textcolor>
+                <focusedcolor>eeffffff</focusedcolor>
+                <shadowcolor>22000000</shadowcolor>
+                <aligny>center</aligny>
+                <align>center</align>
+                <texturefocus border="10" colordiffuse="FF172A91">upnext/button.png</texturefocus>
+                <texturenofocus border="10" colordiffuse="FF212121">upnext/button.png</texturenofocus>
+                <pulseonselect>no</pulseonselect>
+            </control>
         </control>
     </controls>
 </window>

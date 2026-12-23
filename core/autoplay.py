@@ -54,7 +54,8 @@ def start(itemlist, item):
         # user_config_setting_player = config.get_setting("player_mode")
 
         # Enable the "View in high quality" action (if the server returns more than one quality, eg gdrive)
-        if not user_config_setting_action: config.set_setting("default_action", 2)
+        # solo per questo script: salvarla e rimetterla a posto a ogni video poteva azzerare la scelta dell'utente
+        if not user_config_setting_action: config.temporary_settings["default_action"] = 2
 
         from core.servertools import sort_servers
         autoplay_list = sort_servers(itemlist)
@@ -135,7 +136,7 @@ def start(itemlist, item):
             platformtools.dialog_notification(config.get_localized_string(60074), config.get_localized_string(60075))
 
         # Restore if necessary the previous value of "Action and Player Mode" in preferences
-        if not user_config_setting_action: config.set_setting("default_action", user_config_setting_action)
+        config.temporary_settings.pop("default_action", None)
         # if user_config_setting_player != 0: config.set_setting("player_mode", user_config_setting_player)
 
     return itemlist

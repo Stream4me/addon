@@ -3,7 +3,7 @@
 # Configuration parameters (kodi)
 # ------------------------------------------------------------
 
-import sys, os, xbmc, xbmcaddon
+import re, sys, os, time, xbmc, xbmcaddon
 PY3 = False
 if sys.version_info[0] >= 3: PY3 = True; unicode = str; unichr = chr; long = int
 
@@ -147,8 +147,16 @@ def get_all_settings_addon():
     # Read the settings.xml file and return a dictionary with {id: value}
     from core import scrapertools
 
-    with open(os.path.join(get_data_path(), "settings.xml"), "rb") as infile:
-        data = infile.read().decode('utf-8')
+    # Kodi puo' essere a meta' della scrittura: un elenco incompleto farebbe credere cambiate le voci che mancano
+    for tentativo in range(40):
+        with open(os.path.join(get_data_path(), "settings.xml"), "rb") as infile:
+            data = infile.read()
+        if b'</settings>' in data:
+            break
+        time.sleep(0.025)
+    else:
+        return {}
+    data = data.decode('utf-8')
 
     ret = {}
     matches = scrapertools.find_multiple_matches(data, '<setting id=\"([^\"]+)\"[^>]*>')
@@ -161,6 +169,75 @@ def get_all_settings_addon():
 
 def open_settings():
     xbmc.executebuiltin('Addon.OpenSettings(plugin.video.%s)' % PLUGIN_NAME)
+
+
+# valori validi solo per questo script, mai salvati (es. "Azione predefinita" durante l'autoplay)
+temporary_settings = {}
+_configurato = None
+_attesa_fallita = 0.0
+
+
+def _settings_ready():
+    """
+    Mentre un'altra parte di S4Me salva, per un istante Kodi restituisce tutti i valori predefiniti: usarli, o peggio
+    salvarli, azzera le scelte dell'utente. show_once vale true per chi ha gia' configurato S4Me: se il file lo dice e
+    Kodi no, si aspetta. Restituisce False se dopo 2 secondi Kodi non le ha ancora rilette.
+    """
+    global _configurato, _attesa_fallita
+    for tentativo in range(80):
+        if __settings__.getSetting('show_once') == 'true':
+            _configurato = True
+            return True
+        if not _configurato:
+            try:
+                with open(os.path.join(get_data_path(), 'settings.xml'), 'rb') as f:
+                    testo = f.read()
+                if b'</settings>' not in testo:
+                    time.sleep(0.025)  # Kodi lo sta scrivendo
+                    continue
+                _configurato = bool(re.search(br'<setting id="show_once"[^>]*>true<', testo))
+            except (IOError, OSError):
+                _configurato = False
+            if not _configurato:
+                return True  # prima configurazione: i valori predefiniti sono quelli veri
+        if time.time() - _attesa_fallita < 30 or xbmc.Monitor().abortRequested():
+            return False  # gia' aspettato da poco, o Kodi si sta chiudendo: non si trattiene nessuno
+        time.sleep(0.025)
+    _attesa_fallita = time.time()
+    return False
+
+
+def _save_setting(name, value):
+    # una scrittura alla volta fra tutti gli script di S4Me, con un file che esiste solo durante il salvataggio
+    blocco = os.path.join(get_data_path(), 'settings.lock')
+    preso = False
+    for tentativo in range(120):
+        try:
+            os.close(os.open(blocco, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+            preso = True
+            break
+        except (IOError, OSError):
+            try:
+                if time.time() - os.path.getmtime(blocco) > 5:
+                    os.remove(blocco)  # rimasto da uno script interrotto
+                    continue
+            except (IOError, OSError):
+                pass
+            time.sleep(0.025)
+    try:
+        if not _settings_ready():
+            from platformcode import logger
+            logger.error('Impostazioni non leggibili: "%s" non salvata per non azzerare le altre' % name)
+            return False
+        if __settings__.getSetting(name) != value:
+            __settings__.setSetting(name, value)
+        return True
+    finally:
+        if preso:
+            try:
+                os.remove(blocco)
+            except (IOError, OSError):
+                pass
 
 
 def get_setting(name, channel="", server="", default=None):
@@ -208,7 +285,11 @@ def get_setting(name, channel="", server="", default=None):
     # Global setting
     else:
         # logger.info("get_setting reading main setting '"+name+"'")
+        if name in temporary_settings:
+            return temporary_settings[name]
         value = __settings__.getSetting(name)
+        if __settings__.getSetting('show_once') != 'true' and _settings_ready():
+            value = __settings__.getSetting(name)
         if not value:
             return default
         # Translate Path if start with "special://"
@@ -268,7 +349,8 @@ def set_setting(name, value, channel="", server=""):
             elif isinstance(value, (int, long)):
                 value = str(value)
 
-            __settings__.setSetting(name, value)
+            if not _save_setting(name, value):
+                return None
 
         except Exception as ex:
             from platformcode import logger

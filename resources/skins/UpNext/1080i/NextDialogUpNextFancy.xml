@@ -177,6 +177,8 @@
                     <orientation>horizontal</orientation>
                     <itemgap>20</itemgap>
                     <control type="button" id="3012">
+                        <onup>3016</onup>
+                        <ondown>3016</ondown>
                         <width min="260">auto</width>
                         <height>72</height>
                         <label>$ADDON[plugin.video.s4me 707385]</label>
@@ -193,6 +195,8 @@
                         <pulseonselect>no</pulseonselect>
                     </control>
                     <control type="button" id="3013">
+                        <onup>3016</onup>
+                        <ondown>3016</ondown>
                         <width min="260">auto</width>
                         <height>72</height>
                         <label>$ADDON[plugin.video.s4me 707450]</label>
@@ -391,6 +395,32 @@
                 <textcolor>B3FFFFFF</textcolor>
                 <label>$INFO[System.Time]</label>
                 <visible>!Window.IsVisible(extendedprogressdialog)</visible>
+            </control>
+        </control>
+        <!-- Salta titoli di coda, solo con il film successivo: due finestre insieme non sono cliccabili (skip_intro.py) -->
+        <control type="group">
+            <right>120</right>
+            <bottom>90</bottom>
+            <width>440</width>
+            <height>72</height>
+            <visible>!String.IsEmpty(Window.Property(salta))</visible>
+            <control type="button" id="3016">
+                <label>$INFO[Window.Property(salta)]</label>
+                <width>440</width>
+                <height>72</height>
+                <font>font25_title</font>
+                <onup>3012</onup>
+                <ondown>3012</ondown>
+                <onleft>3012</onleft>
+                <onright>3012</onright>
+                <textcolor>FFFFFFFF</textcolor>
+                <focusedcolor>FF000000</focusedcolor>
+                <shadowcolor>22000000</shadowcolor>
+                <aligny>center</aligny>
+                <align>center</align>
+                <texturefocus border="36" colordiffuse="FFFFFFFF">upnext/pill.png</texturefocus>
+                <texturenofocus border="36" colordiffuse="33FFFFFF">upnext/pill.png</texturenofocus>
+                <pulseonselect>no</pulseonselect>
             </control>
         </control>
     </controls>

@@ -28,6 +28,8 @@
                     <aspectratio>scale</aspectratio>
                 </control>
                 <control type="grouplist" id="20">
+                    <onup>3016</onup>
+                    <ondown>3016</ondown>
                     <orientation>vertical</orientation>
                     <height>220</height>
                     <width>326</width>
@@ -107,6 +109,32 @@
                     <info>Player.TimeRemaining(secs),,</info>
                     <font>font30_title</font>
                 </control>
+            </control>
+        </control>
+        <!-- Salta titoli di coda, solo con il film successivo: due finestre insieme non sono cliccabili (skip_intro.py) -->
+        <control type="group">
+            <right>30</right>
+            <bottom>262</bottom>
+            <width>326</width>
+            <height>40</height>
+            <visible>!String.IsEmpty(Window.Property(salta))</visible>
+            <control type="button" id="3016">
+                <label>$INFO[Window.Property(salta)]</label>
+                <width>326</width>
+                <height>40</height>
+                <font>font30_title</font>
+                <onup>20</onup>
+                <ondown>20</ondown>
+                <onleft>20</onleft>
+                <onright>20</onright>
+                <textcolor>80FFFFFF</textcolor>
+                <focusedcolor>FFFFFFFF</focusedcolor>
+                <shadowcolor>22000000</shadowcolor>
+                <aligny>center</aligny>
+                <align>center</align>
+                <texturefocus border="10" colordiffuse="CC232323">white.png</texturefocus>
+                <texturenofocus border="10" colordiffuse="88232323">white.png</texturenofocus>
+                <pulseonselect>no</pulseonselect>
             </control>
         </control>
     </controls>

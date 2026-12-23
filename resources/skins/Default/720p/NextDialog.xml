@@ -23,6 +23,8 @@
                 <itemgap>0</itemgap>
                 <align>right</align>
                 <control type="button" id="3012">
+                    <onup>3016</onup>
+                    <ondown>3016</ondown>
                     <label>$INFO[Window.Property(title)] - $INFO[Window.Property(ep_title)] | $INFO[Player.TimeRemaining(secs),,]</label>
                     <height>40</height>
                     <width min="50">auto</width>
@@ -39,6 +41,8 @@
                     <pulseonselect>no</pulseonselect>
                 </control>
                 <control type="button" id="3013">
+                    <onup>3016</onup>
+                    <ondown>3016</ondown>
                     <label>$ADDON[plugin.video.s4me  60396]</label>
                     <height>40</height>
                     <width min="50">auto</width>
@@ -60,6 +64,32 @@
                     <height>40</height>
                     <texture colordiffuse="88232323">white.png</texture>
                 </control>
+            </control>
+        </control>
+        <!-- Salta titoli di coda, solo con il film successivo: due finestre insieme non sono cliccabili (skip_intro.py) -->
+        <control type="group">
+            <right>40</right>
+            <bottom>60</bottom>
+            <width>227</width>
+            <height>43</height>
+            <visible>!String.IsEmpty(Window.Property(salta))</visible>
+            <control type="button" id="3016">
+                <label>$INFO[Window.Property(salta)]</label>
+                <width>227</width>
+                <height>43</height>
+                <font>font30_title</font>
+                <onup>20</onup>
+                <ondown>20</ondown>
+                <onleft>20</onleft>
+                <onright>20</onright>
+                <textcolor>80FFFFFF</textcolor>
+                <focusedcolor>FFFFFFFF</focusedcolor>
+                <shadowcolor>22000000</shadowcolor>
+                <aligny>center</aligny>
+                <align>center</align>
+                <texturefocus border="10" colordiffuse="CC232323">white.png</texturefocus>
+                <texturenofocus border="10" colordiffuse="88232323">white.png</texturenofocus>
+                <pulseonselect>no</pulseonselect>
             </control>
         </control>
     </controls>

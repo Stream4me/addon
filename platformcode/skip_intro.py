@@ -21,6 +21,7 @@ MARGINE = 1.0            # nell'ultimo secondo il salto porterebbe dove si e gia
 PULSANTE = 3010
 TIPI = ('intro', 'recap', 'credits', 'preview')
 TESTI = {'intro': 707462, 'recap': 707463, 'credits': 707538, 'preview': 707539}
+FINE_FILM = 12           # con il film successivo: il tempo di vedere il conto alla rovescia e di scegliere
 FINE_VIDEO = 3           # titoli di coda e anteprima fino alla fine: ci si ferma qualche secondo prima
 
 
@@ -60,6 +61,10 @@ def crea(item):
         if episodio < 1:
             return None
         ricerca += '&season=%d&episode=%d' % (stagione, episodio)
+    else:
+        from platformcode import next_episode
+        if next_episode.con_film_successivo(item):
+            coda = FINE_FILM
     logger.info('Salta intro: attivo per %s (da solo: %s), cerco i tempi di %s' % (','.join(tipi), ','.join(da_solo) or '-', ricerca))
     return Salto(ricerca, tipi, da_solo, coda)
 
@@ -99,9 +104,27 @@ class Pulsante(xbmcgui.WindowXMLDialog):
             self.close()
 
     def onAction(self, action):
-        if action.getId() in (xbmcgui.ACTION_NAV_BACK, xbmcgui.ACTION_PREVIOUS_MENU):
+        # il pulsante usa solo OK e Indietro: gli altri comandi li riceverebbe lui, quindi si passano al player
+        azione = action.getId()
+        if azione in (xbmcgui.ACTION_NAV_BACK, xbmcgui.ACTION_PREVIOUS_MENU):
             self.chiuso = True
             self.close()
+        elif azione == xbmcgui.ACTION_MOVE_LEFT:
+            xbmc.executebuiltin('Action(StepBack)')
+        elif azione == xbmcgui.ACTION_MOVE_RIGHT:
+            xbmc.executebuiltin('Action(StepForward)')
+        elif azione in (xbmcgui.ACTION_MOVE_UP, xbmcgui.ACTION_MOVE_DOWN) or \
+                azione in (xbmcgui.ACTION_MOUSE_LEFT_CLICK, xbmcgui.ACTION_TOUCH_TAP) and self._fuori(action):
+            xbmc.executebuiltin('ActivateWindow(videoosd)')
+
+    def _fuori(self, action):
+        # clic o tocco fuori dal pulsante: la sua posizione e' quella di SkipButton.xml, su uno schermo di 1920x1080
+        try:
+            x = action.getAmount1() * 1920.0 / xbmcgui.getScreenWidth()
+            y = action.getAmount2() * 1080.0 / xbmcgui.getScreenHeight()
+        except Exception:
+            return False
+        return not (1510 <= x <= 1870 and 916 <= y <= 1000)
 
 
 class Salto(object):
@@ -112,6 +135,7 @@ class Salto(object):
         self.coda = coda
         self.segmenti = []
         self.chiesto = False
+        self.risposto = False
         self.fatti = []          # gia saltati o rifiutati: tornando indietro non si ripropongono
         self.finestra = None
         self.per = None          # segmento del pulsante a schermo
@@ -125,16 +149,36 @@ class Salto(object):
             logger.info('Salta intro: %s, risposta %s, %d tempi' % (self.ricerca, risposta.code, len(self.segmenti)))
         except Exception as e:
             logger.error('Salta intro: TheIntroDB non letto: %s' % e)
+        self.risposto = True
+
+    def _adesso(self, tempo):
+        for segmento in self.segmenti:
+            if segmento[1] <= tempo < segmento[2] - MARGINE:
+                return segmento
+        return None
+
+    def resta(self, tempo):
+        # c'e' ancora qualcosa da proporre? Il controllo della riproduzione non smette prima
+        return bool(self.finestra) or not self.risposto or any(
+            s not in self.fatti and tempo < s[2] - MARGINE for s in self.segmenti)
+
+    def in_finestra(self, finestra, tempo):
+        # con la finestra del film successivo aperta il pulsante sta li dentro: Kodi da i comandi a una finestra sola
+        self.chiudi()
+        ora = self._adesso(tempo)
+        if ora in self.fatti:
+            ora = None
+        if ora and (finestra.salta or ora[0] in self.da_solo):
+            self._salta(ora)
+            ora = None
+        finestra.salta = False
+        finestra.setProperty('salta', config.get_localized_string(TESTI[ora[0]]) if ora else '')
 
     def passo(self, tempo, durata):
         if not self.chiesto and durata >= DURATA_MINIMA:
             self.chiesto = True
             threading.Thread(target=self._chiedi, args=[int(durata)]).start()
-        ora = None
-        for segmento in self.segmenti:
-            if segmento[1] <= tempo < segmento[2] - MARGINE:
-                ora = segmento
-                break
+        ora = self._adesso(tempo)
         if self.finestra:
             if self.finestra.premuto:
                 self._salta(self.per)

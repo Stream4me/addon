@@ -82,6 +82,7 @@ def mark_auto_as_watched(item):
         sync = False
         next_episode = None
         search_next = None      # ricerca dell'episodio successivo per i video fuori dalla videoteca
+        film_proposto = False   # film successivo in automatico: la prima finestra e' gia' stata mostrata
         mark_time = 0
         mark_hits = 0
         mark_from = 0
@@ -105,7 +106,7 @@ def mark_auto_as_watched(item):
                 search_next = outside_library.Ricerca(item)
             logger.debug(next_episode)
         elif partito and item.contentType == 'movie' and not item.strm_path:
-            # film aperto da una collezione del canale tmdb, se l'impostazione del canale e accesa
+            # film del canale tmdb che fa parte di una collezione, se l'impostazione del canale e accesa
             from platformcode import next_episode as outside_library
             if outside_library.minuti_film():
                 next_ep_type = config.get_setting('next_ep_type')
@@ -152,7 +153,8 @@ def mark_auto_as_watched(item):
                 from platformcode import next_episode as continua
                 continua.ricorda(item, finito=True)
 
-            if marked and not next_episode and not (search_next and (search_next.in_corso or search_next.episodio)):
+            if marked and not next_episode and not (search_next and (search_next.in_corso or search_next.episodio)) \
+                    and not (salto and salto.resta(actual_time)):
                 break
 
             # check for next Episode
@@ -160,11 +162,30 @@ def mark_auto_as_watched(item):
                 if search_next:
                     global INFO
                     INFO = outside_library.dati_finestra(next_episode)
+                if next_episode.contentType == 'movie' and outside_library.film_automatico():
+                    # due finestre, per non coprire le scene durante i titoli di coda: ai minuti scelti e a fine film
+                    if film_proposto and difference > DURATA_FINESTRA_FILM:
+                        xbmc.sleep(400)
+                        continue
+                    INFO['automatico'] = True
+                    film_proposto = True
+                    scelta = _film_automatico(next_ep_type, in_riproduzione, difference, salto)
+                    if scelta is None:
+                        continue
+                    if scelta:
+                        next_episode.next_ep = True
+                        if in_riproduzione():
+                            xbmc.executebuiltin('PlayerControl(Stop)')
+                        break
+                    next_episode = search_next = None   # resta da seguire solo "Salta titoli di coda"
+                    continue
                 if next_episode.contentType == 'movie':
-                    if _chiedi_film(next_ep_type, in_riproduzione):
+                    if _chiedi_film(next_ep_type, in_riproduzione, salto):
                         next_episode.next_ep = True
                         xbmc.executebuiltin('PlayerControl(Stop)')
-                    break
+                        break
+                    next_episode = search_next = None
+                    continue
                 # "Ancora qui?": dopo tanti episodi partiti da soli si chiede se continuare; senza risposta ci si ferma
                 fila = _di_fila(item)
                 limite = config.get_setting('next_ep_still') or 0
@@ -2097,7 +2118,15 @@ def next_dialog_preview(stile):
         ANCORA_QUI = False
 
 
-def _chiedi_film(stile, in_riproduzione):
+def _salta_in_finestra(finestra, salto):
+    if salto:
+        try:
+            salto.in_finestra(finestra, xbmc.Player().getTime())
+        except Exception:
+            logger.debug('film successivo: tempo del video non letto')
+
+
+def _chiedi_film(stile, in_riproduzione, salto=None):
     # finestra del film successivo: a differenza degli episodi parte solo se si sceglie "Guarda ora". Senza risposta si
     # chiude dopo DURATA_FINESTRA_FILM secondi e il film continua, cosi non si perdono le scene dopo i titoli di coda
     global ANCORA_QUI
@@ -2115,11 +2144,40 @@ def _chiedi_film(stile, in_riproduzione):
         finestra.set_remaining(resto)
         finestra.set_endtime(0)
         finestra.set_progress(resto * 100.0 / DURATA_FINESTRA_FILM)
+        _salta_in_finestra(finestra, salto)
         xbmc.sleep(100)
     if finestra.is_exit():
         return finestra.continuewatching
     finestra.close()
     return False
+
+
+def _film_automatico(stile, in_riproduzione, mancano, salto=None):
+    # film successivo in automatico, con il conto alla rovescia fino alla fine del film. True: si avvia (Guarda ora, o
+    # film finito). False: Annulla, o film fermato. None: la prima finestra si e' chiusa senza risposta
+    global ANCORA_QUI
+    ANCORA_QUI = False
+    finestra = finestra_successivo(stile)
+    # se dopo la prima finestra resterebbe poco, si tiene aperta fino alla fine invece di chiuderla e riaprirla
+    ultima = mancano <= DURATA_FINESTRA_FILM * 2
+    chiudi = time.time() + DURATA_FINESTRA_FILM
+    inizio = max(mancano, 1)
+    while in_riproduzione() and not finestra.is_exit() and (ultima or time.time() < chiudi):
+        try:
+            mancano = xbmc.Player().getTotalTime() - xbmc.Player().getTime()
+        except Exception:
+            pass
+        ultima = ultima or mancano <= DURATA_FINESTRA_FILM      # anche dopo "Salta titoli di coda"
+        finestra.countdown(inizio)
+        _salta_in_finestra(finestra, salto)
+        xbmc.sleep(100)
+    if finestra.is_exit():
+        return finestra.continuewatching
+    finestra.close()
+    if in_riproduzione():
+        return None
+    # fermato da un telecomando o da un'app prima della fine: non e' una conferma
+    return mancano <= 5
 
 
 def _di_fila(item, numero=None):
@@ -2192,6 +2250,7 @@ class NextDialog(xbmcgui.WindowXMLDialog):
     cancel = False
     EXIT = False
     continuewatching = True
+    salta = False       # premuto "Salta titoli di coda", che la finestra ha solo per i film
 
     def __init__(self, *args, **kwargs):
         self.upnext = kwargs.get('upnext', False)
@@ -2216,8 +2275,11 @@ class NextDialog(xbmcgui.WindowXMLDialog):
         self.setProperty("next_img", img)
         self.setProperty("title", info["tvshowtitle"])
         if info.get('film'):
-            # le finestre lo mostrano al posto del conto alla rovescia: il film non parte da solo
-            self.setProperty('film', 'Film successivo')
+            if info.get('automatico'):
+                self.setProperty('prossimo_film', 'Prossimo film tra')
+            else:
+                # le finestre lo mostrano al posto del conto alla rovescia: il film non parte da solo
+                self.setProperty('film', 'Film successivo')
             ep_title = info['title']
         else:
             ep_title = '{}x{:02d}'.format(info['season'], info["episode"])
@@ -2331,6 +2393,10 @@ class NextDialog(xbmcgui.WindowXMLDialog):
             self.set_exit(True)
             self.set_continue_watching(True)
             self.close()
+        elif controlId == 3016:
+            self.salta = True
+            # il pulsante sparisce: si torna su "Guarda ora"
+            xbmc.executebuiltin('Action(Down)')
         elif controlId == 3013:  # Cancel
             self.set_exit(True)
             self.set_continue_watching(False)

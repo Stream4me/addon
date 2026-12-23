@@ -3,6 +3,10 @@
 # json_tools - JSON load and parse functions with library detection
 # --------------------------------------------------------------------------------
 
+import io
+import os
+import threading
+import time
 import traceback
 
 from platformcode import logger
@@ -63,6 +67,66 @@ def to_utf8(dct):
         return dct.decode('utf-8')
     else:
         return dct
+
+
+_ILLEGGIBILI = {}
+
+
+def read_settings(fname):
+    """
+    Legge un file di impostazioni di un canale o di un server. Piu' parti di S4Me lo usano insieme: letto mentre un'altra
+    lo scrive risulta vuoto o a meta', e prenderlo per vuoto farebbe tornare tutto ai valori predefiniti. Si riprova.
+
+    @return: il dizionario del file, {} se il file non esiste, None se e' davvero illeggibile
+    """
+    from core import filetools
+    prima = None
+    for tentativo in range(10):
+        try:
+            if not filetools.exists(fname):
+                return {}
+            stato = os.stat(fname)
+            prima = (stato.st_size, stato.st_mtime)
+            dati = json.loads(filetools.read(fname, silent=True) or '', object_hook=to_utf8)
+            if isinstance(dati, dict):
+                _ILLEGGIBILI.pop(fname, None)
+                return dati
+        except Exception:
+            pass
+        if prima and _ILLEGGIBILI.get(fname) == prima:
+            break  # gia' aspettato per questo file rovinato
+        time.sleep(0.05)
+    _ILLEGGIBILI[fname] = prima
+    logger.error('File di impostazioni illeggibile: %s' % fname)
+    return None
+
+
+def write_settings(fname, dati):
+    """
+    Scrive il file di impostazioni in un colpo solo: prima un file a parte, poi lo mette al posto di quello vecchio.
+    Chi legge trova sempre il file intero, quello di prima o quello nuovo.
+    """
+    from core import filetools
+    testo = dump(dati)
+    if not testo:
+        return False
+    provvisorio = '%s.%d.tmp' % (fname, threading.current_thread().ident or 0)
+    try:
+        with io.open(provvisorio, 'wb') as f:
+            f.write(testo if isinstance(testo, bytes) else testo.encode('utf-8'))
+        for tentativo in range(40):
+            try:
+                os.replace(provvisorio, fname)
+                return True
+            except OSError:
+                time.sleep(0.025)  # su Windows non si sostituisce un file che qualcuno sta leggendo
+    except Exception:
+        logger.error(traceback.format_exc())
+    try:
+        os.remove(provvisorio)
+    except OSError:
+        pass
+    return filetools.write(fname, testo, silent=True)
 
 
 def get_node_from_file(name_file, node, path=None):

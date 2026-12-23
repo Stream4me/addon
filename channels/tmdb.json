@@ -48,31 +48,49 @@
 			]
         },
         {
-            "id": "film_successivo",
-            "type": "bool",
-            "label": "Film successivo nelle collezioni",
-            "default": false,
+            "id": "film_successivo_modo",
+            "type": "list",
+            "label": "Vai al film successivo nelle collezioni",
+            "default": 0,
             "enabled": true,
-            "visible": true
+            "visible": true,
+            "lvalues": [
+                "@70832",
+                "@70833",
+                "@70732"
+            ]
+        },
+        {
+            "id": "film_successivo_dove",
+            "type": "list",
+            "label": "- Dove",
+            "default": 0,
+            "enabled": "!eq(-1,@70832)",
+            "visible": true,
+            "lvalues": [
+                "Solo collezioni",
+                "Tutto il canale"
+            ]
         },
         {
             "id": "film_successivo_minuti",
             "type": "list",
-            "label": "Mostra la finestra del film successivo",
+            "bar": true,
+            "label": "- Minuti prima della notifica",
             "default": 4,
-            "enabled": "eq(-1,true)",
+            "enabled": "!eq(-2,@70832)",
             "visible": true,
             "lvalues": [
-                "1 minuto dalla fine",
-                "2 minuti dalla fine",
-                "3 minuti dalla fine",
-                "4 minuti dalla fine",
-                "5 minuti dalla fine",
-                "6 minuti dalla fine",
-                "7 minuti dalla fine",
-                "8 minuti dalla fine",
-                "9 minuti dalla fine",
-                "10 minuti dalla fine"
+                "1",
+                "2",
+                "3",
+                "4",
+                "5",
+                "6",
+                "7",
+                "8",
+                "9",
+                "10"
             ]
         },
         {

@@ -1847,9 +1847,9 @@ def _parti_collezione(item, id_collezione, avvisa=True):
 
 
 def _con_film_successivo(itemlist, id_collezione, nome):
-    # impostazione "Film successivo nelle collezioni": i film ricordano la collezione da cui si aprono. Da spenta gli
+    # impostazione "Vai al film successivo nelle collezioni": i film ricordano la collezione da cui si aprono. Da spenta gli
     # item restano quelli di sempre: cambiarli cambierebbe l'indirizzo con cui Kodi ricorda i film visti
-    if config.get_setting('film_successivo', 'tmdb'):
+    if config.get_setting('film_successivo_modo', 'tmdb'):
         for el in itemlist:
             el.collezione_aperta = str(id_collezione)
             el.nome_collezione = nome or ''
@@ -1857,9 +1857,15 @@ def _con_film_successivo(itemlist, id_collezione, nome):
 
 
 def film_successivo(item):
-    # chiamata da next_episode.py quando parte un film aperto da una collezione: il film uscito dopo, None se era
-    # l'ultimo o se il prossimo non e ancora uscito
+    # chiamata da next_episode.py quando parte un film: quello uscito dopo nella stessa collezione, None se non ne ha
+    # una, se era l'ultimo o se il prossimo non e ancora uscito
     attuale = str(item.infoLabels.get('tmdb_id') or item.tmdb)
+    if not item.collezione_aperta:
+        # aperto dalla ricerca o da un'altra lista
+        raccolta = _raccolta_del_film(attuale) or {}
+        if not raccolta.get('id'):
+            return None
+        item = item.clone(collezione_aperta=str(raccolta['id']), nome_collezione=raccolta.get('name') or '')
     film = _parti_collezione(Item(channel=item.channel), item.collezione_aperta, avvisa=False)
     posizione = [str(f.tmdb) for f in film].index(attuale) + 1
     if posizione >= len(film):
@@ -2029,16 +2035,23 @@ def collezione(item):
     return _con_film_successivo(_parti_collezione(item, item.collezione), item.collezione, item.nome_lista)
 
 
-def collezione_del_film(item):
-    # dal menu contestuale di un film: si apre la collezione a cui appartiene, se ne ha una
-    logger.debug()
-    tmdb_id = item.infoLabels.get('tmdb_id') or item.tmdb
+def _raccolta_del_film(tmdb_id):
+    # la collezione a cui appartiene: vuota se non ne ha una, None se TMDB non risponde
     try:
         dati = tmdb.Tmdb.get_json(_tmdb('movie/%s' % tmdb_id)) or {}
     except Exception:
         logger.error('tmdb: scheda del film non disponibile')
+        return None
+    return dati.get('belongs_to_collection') or {}
+
+
+def collezione_del_film(item):
+    # dal menu contestuale di un film: si apre la collezione a cui appartiene, se ne ha una
+    logger.debug()
+    tmdb_id = item.infoLabels.get('tmdb_id') or item.tmdb
+    raccolta = _raccolta_del_film(tmdb_id)
+    if raccolta is None:
         return []
-    raccolta = dati.get('belongs_to_collection') or {}
     if not raccolta.get('id'):
         platformtools.dialog_notification('TMDb', 'Questo film non fa parte di una collezione')
         return []

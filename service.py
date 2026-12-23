@@ -393,7 +393,7 @@ class AddonMonitor(xbmc.Monitor):
             kodi_pre, kodi_post = bool(self.settings_pre.get("videolibrary_kodi")), bool(settings_post.get("videolibrary_kodi"))
             if kodi_pre != kodi_post and xbmc_videolibrary.changed_by_setup(kodi_post):
                 logger.info('videoteca di Kodi %s dalla configurazione: niente da rifare' % ('attivata' if kodi_post else 'disattivata'))
-            elif not kodi_pre and kodi_post:
+            elif not kodi_pre and kodi_post and 'videolibrary_kodi' in self.settings_pre:
                 xbmc_videolibrary.ask_set_content(silent=True)
             elif kodi_pre and not kodi_post:
                 xbmc_videolibrary.clean()
@@ -440,7 +440,7 @@ class AddonMonitor(xbmc.Monitor):
             from core import trakt_tools
             trakt_tools.update_username_async()
 
-            self.settings_pre = config.get_all_settings_addon()
+            self.settings_pre = config.get_all_settings_addon() or settings_post
 
     def onNotification(self, sender, method, data):
         # logger.debug('METHOD', method, sender, data)

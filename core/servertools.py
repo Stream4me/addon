@@ -549,9 +549,9 @@ def get_server_setting(name, server, default=None):
         Returns the value of the parameter 'name' in the own configuration of the server 'server'.
 
         Look in the path \addon_data\plugin.video.addon\settings_servers for the file server_data.json and read
-        the value of the parameter 'name'. If the server_data.json file does not exist look in the servers folder for the file
-        server.json and create a server_data.json file before returning the requested value. If the parameter 'name'
-        also does not exist in the server.json file the default parameter is returned.
+        the value of the parameter 'name'. If it is not there, the default of
+        the server.json file in the servers folder is returned. If the parameter 'name' also does not exist in the
+        server.json file the default parameter is returned. Reading never writes the file: only set_server_setting does.
 
 
         @param name: parameter name
@@ -570,30 +570,16 @@ def get_server_setting(name, server, default=None):
         filetools.mkdir(filetools.join(config.get_data_path(), "settings_servers"))
 
     file_settings = filetools.join(config.get_data_path(), "settings_servers", server + "_data.json")
-    dict_settings = {}
-    dict_file = {}
-    if filetools.exists(file_settings):
-        # We get saved configuration from ../settings/channel_data.json
-        try:
-            dict_file = jsontools.load(filetools.read(file_settings))
-            if isinstance(dict_file, dict) and 'settings' in dict_file:
-                dict_settings = dict_file['settings']
-        except EnvironmentError:
-            logger.info("ERROR when reading the file: %s" % file_settings)
+    dict_settings = (jsontools.read_settings(file_settings) or {}).get('settings') or {}
 
-    if not dict_settings or name not in dict_settings:
+    if name not in dict_settings:
         # We get controls from the file ../servers/server.json
         try:
             list_controls, default_settings = get_server_controls_settings(server)
         except:
             default_settings = {}
-        if name in default_settings:  # If the parameter exists in the server.json we create the server_data.json
-            default_settings.update(dict_settings)
-            dict_settings = default_settings
-            dict_file['settings'] = dict_settings
-            # We create the file ../settings/channel_data.json
-            if not filetools.write(file_settings, jsontools.dump(dict_file)):
-                logger.error("ERROR saving file: %s" % file_settings)
+        if name in default_settings:
+            return default_settings[name]
 
     # We return the value of the local parameter 'name' if it exists, if default is not returned
     return dict_settings.get(name, default)
@@ -605,28 +591,18 @@ def set_server_setting(name, value, server):
         filetools.mkdir(filetools.join(config.get_data_path(), "settings_servers"))
 
     file_settings = filetools.join(config.get_data_path(), "settings_servers", server + "_data.json")
-    dict_settings = {}
-
-    dict_file = None
-
-    if filetools.exists(file_settings):
-        # We get saved configuration from ../settings/channel_data.json
-        try:
-            dict_file = jsontools.load(filetools.read(file_settings))
-            dict_settings = dict_file.get('settings', {})
-        except EnvironmentError:
-            logger.error("ERROR when reading the file: %s" % file_settings)
-
-    dict_settings[name] = value
-
-    # we check if dict_file exists and it is a dictionary, if not we create it
-    if dict_file is None or not dict_file:
+    dict_file = jsontools.read_settings(file_settings)
+    if dict_file is None:
+        # damaged file: a copy is kept before starting again
+        filetools.copy(file_settings, file_settings + '.bk', silent=True)
         dict_file = {}
 
+    dict_settings = dict_file.get('settings') or {}
+    dict_settings[name] = value
     dict_file['settings'] = dict_settings
 
-    # We create the file ../settings/channel_data.json
-    if not filetools.write(file_settings, jsontools.dump(dict_file)):
+    # We create the file ../settings/server_data.json
+    if not jsontools.write_settings(file_settings, dict_file):
         logger.error("ERROR saving file: %s" % file_settings)
         return None
 

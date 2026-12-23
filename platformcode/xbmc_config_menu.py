@@ -95,6 +95,7 @@ class SettingsWindow(xbmcgui.WindowXMLDialog):
                                     "enabled": true,
                                     "visible": true,
                                     "color": "0xFFee66CC",
+                                    "bar": true,                        # optional: also shows a bar, moved with left and right
                                     "lvalues": [
                                         "item1",
                                         "item2",
@@ -139,6 +140,9 @@ class SettingsWindow(xbmcgui.WindowXMLDialog):
             This opens the window with the passed controls and the dict_values values, if dict_values is not passed, it loads the default values of the controls,
             when you accept, it calls the 'callback' function of the channel from where it was called, passing as parameters, item and dict_values
     """
+
+    # bar of the lists with "bar": true, in the 1280x720 coordinates of the window
+    BAR_WIDTH, BAR_HEIGHT, BAR_NIB = 100, 22, 14
 
     def start(self, list_controls=None, dict_values=None, caption="", callback=None, item=None, custom_button=None, channelpath=None):
         info()
@@ -213,6 +217,9 @@ class SettingsWindow(xbmcgui.WindowXMLDialog):
         if c["type"] == "list":
             c["control"].setEnabled(val)
             c["label"].setEnabled(val)
+            if "bar_images" in c:
+                for image in c["bar_images"]:
+                    image.setColorDiffuse('0xFFFFFFFF' if val else '0x55FFFFFF')
         else:
             c["control"].setEnabled(val)
 
@@ -221,6 +228,8 @@ class SettingsWindow(xbmcgui.WindowXMLDialog):
         if c["type"] == "list":
             c["control"].setVisible(val)
             c["label"].setVisible(val)
+            for image in c.get("bar_images", []):
+                image.setVisible(val)
         else:
             c["control"].setVisible(val)
 
@@ -356,7 +365,9 @@ class SettingsWindow(xbmcgui.WindowXMLDialog):
                                         os.path.join(self.mediapath, 'Controls', 'MenuItemFO.png'),
                                         os.path.join(self.mediapath, 'Controls', 'MenuItemNF.png'),
                                         10, textColor=c["color"], font=self.font)
-        label = xbmcgui.ControlLabel(0, -100, self.controls_width, self.height_control,  "", font=self.font, textColor=c["color"], alignment= 1 | 4)
+        # "bar": the value is shown with a bar, as in the Kodi settings. Left and right change it, a click opens the list
+        width = self.controls_width - (self.BAR_WIDTH + 20 if c.get("bar") else 0)
+        label = xbmcgui.ControlLabel(0, -100, width, self.height_control,  "", font=self.font, textColor=c["color"], alignment= 1 | 4)
 
         self.addControl(control)
         self.addControl(label)
@@ -367,6 +378,38 @@ class SettingsWindow(xbmcgui.WindowXMLDialog):
 
         c["control"] = control
         c["label"] = label
+        if c.get("bar"):
+            c["bar_images"] = [
+                xbmcgui.ControlImage(0, -100, self.BAR_WIDTH, self.BAR_HEIGHT, os.path.join(self.mediapath, 'Controls', 'slider.png')),
+                xbmcgui.ControlImage(0, -100, self.BAR_NIB, self.BAR_NIB, os.path.join(self.mediapath, 'Controls', 'slider-nib.png'))]
+            for image in c["bar_images"]:
+                self.addControl(image)
+                image.setVisible(False)
+
+    def draw_bar(self, c):
+        if "bar_images" in c and "y" in c:
+            x = self.controls_pos_x + self.controls_width - self.BAR_WIDTH
+            c["bar_images"][0].setPosition(x, c["y"] + (self.height_control - self.BAR_HEIGHT) // 2)
+            margin = (self.BAR_HEIGHT - self.BAR_NIB) // 2
+            run = self.BAR_WIDTH - self.BAR_NIB - margin * 2
+            c["bar_images"][1].setPosition(x + margin + run * self.values[c["id"]] // max(len(c["lvalues"]) - 1, 1),
+                                           c["y"] + (self.height_control - self.BAR_NIB) // 2)
+
+    def move_bar(self, focus, step):
+        # True if the focus is on a bar. At the maximum it stops there, at the minimum left goes to the buttons as usual
+        for c in self.list_controls:
+            if "bar_images" in c and c["control"].getId() == focus:
+                value = self.values[c["id"]] + step
+                if value < 0:
+                    return False
+                value = min(value, len(c["lvalues"]) - 1)
+                self.values[c["id"]] = value
+                c["label"].setLabel(c["lvalues"][value])
+                self.draw_bar(c)
+                self.check_default()
+                self.check_ok()
+                return True
+        return False
 
 
     def add_control_text(self, c):
@@ -545,6 +588,7 @@ class SettingsWindow(xbmcgui.WindowXMLDialog):
                         c["control"].setPosition(self.controls_pos_x, c["y"])
                         if xbmcgui.__version__ == "1.2": c["label"].setPosition(self.controls_pos_x + self.controls_width - 30, c["y"])
                         else: c["label"].setPosition(self.controls_pos_x, c["y"])
+                        self.draw_bar(c)
 
                     else:
                         if c["type"] == "bool": c["control"].setPosition(self.controls_pos_x, c["y"])
@@ -614,7 +658,9 @@ class SettingsWindow(xbmcgui.WindowXMLDialog):
                         for c in self.list_controls:
                             if c["type"] == "text": c["control"].setText(self.values[c["id"]])
                             if c["type"] == "bool": c["control"].setSelected(self.values[c["id"]])
-                            if c["type"] == "list": c["label"].setLabel(c["lvalues"][self.values[c["id"]]])
+                            if c["type"] == "list":
+                                c["label"].setLabel(c["lvalues"][self.values[c["id"]]])
+                                self.draw_bar(c)
 
                         self.evaluate_conditions()
                         self.dispose_controls(self.index, force=True)
@@ -630,6 +676,7 @@ class SettingsWindow(xbmcgui.WindowXMLDialog):
                     if c["type"] == "list":
                         c["label"].setLabel(c["lvalues"][c["default"]])
                         self.values[c["id"]] = c["default"]
+                        self.draw_bar(c)
 
                 self.evaluate_conditions()
                 self.dispose_controls(self.index, force=True)
@@ -675,6 +722,7 @@ class SettingsWindow(xbmcgui.WindowXMLDialog):
                 if select >= 0:
                     cont["label"].setLabel(cont["lvalues"][select])
                     self.values[cont["id"]] = select
+                    self.draw_bar(cont)
 
             # If the control is a "bool", we save the new value True / False
             if cont["type"] == "bool" and cont["control"].getId() == id: self.values[cont["id"]] = bool(cont["control"].isSelected())
@@ -704,6 +752,10 @@ class SettingsWindow(xbmcgui.WindowXMLDialog):
         focus = self.getFocusId()
 
         action = raw_action.getId()
+        # On Left and Right with the focus on a bar
+        if action in (1, 2) and self.move_bar(focus, 1 if action == 2 else -1):
+            return
+
         # On Left
         if action == 1:
             # if Focus is on close button

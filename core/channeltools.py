@@ -242,9 +242,9 @@ def get_channel_setting(name, channel, default=None):
     Returns the value of the parameter 'name' in the own configuration of the channel 'channel'.
 
     Look in the path \addon_data\plugin.video.s4me\settings_channels for the file channel_data.json and read
-    the value of the parameter 'name'. If the file channel_data.json does not exist look in the channels folder for the file
-    channel.json and create a channel_data.json file before returning the requested value. If the parameter 'name'
-    also does not exist in the channel.json file the default parameter is returned.
+    the value of the parameter 'name'. If it is not there, the default of the channel.json file in the channels folder is
+    returned. If the parameter 'name' also does not exist in the channel.json file the default parameter is returned.
+    Reading never writes the file: only set_channel_setting does.
 
 
     @param name: parameter name
@@ -259,33 +259,17 @@ def get_channel_setting(name, channel, default=None):
 
     """
     file_settings = filetools.join(config.get_data_path(), "settings_channels", channel + "_data.json")
-    dict_settings = {}
-    dict_file = {}
+    dict_settings = (jsontools.read_settings(file_settings) or {}).get('settings') or {}
 
-    if filetools.exists(file_settings):
-        # We get saved configuration from ../settings/channel_data.json
-        try:
-            dict_file = jsontools.load(filetools.read(file_settings))
-            if isinstance(dict_file, dict) and 'settings' in dict_file:
-                dict_settings = dict_file['settings']
-        except EnvironmentError:
-            logger.error("ERROR when reading the file: %s" % file_settings)
-
-    if not dict_settings or name not in dict_settings:
+    if name not in dict_settings:
         # We get controls from the file ../channels/channel.json
         try:
             list_controls, default_settings = get_channel_controls_settings(channel)
         except:
             default_settings = {}
 
-        if name in default_settings:  #If the parameter exists in the channel.json we create the channel_data.json
-            default_settings.update(dict_settings)
-            dict_settings = default_settings
-            dict_file['settings'] = dict_settings
-            # We create the file ../settings/channel_data.json
-            json_data = jsontools.dump(dict_file)
-            if not filetools.write(file_settings, json_data, silent=True):
-                logger.error("ERROR saving file: %s" % file_settings)
+        if name in default_settings:
+            return default_settings[name]
 
     # We return the value of the local parameter 'name' if it exists, if default is not returned
     return dict_settings.get(name, default)
@@ -319,29 +303,18 @@ def set_channel_setting(name, value, channel):
         filetools.mkdir(filetools.join(config.get_data_path(), "settings_channels"))
 
     file_settings = filetools.join(config.get_data_path(), "settings_channels", channel + "_data.json")
-    dict_settings = {}
-
-    dict_file = None
-
-    if filetools.exists(file_settings):
-        # We get saved settings from ../settings/channel_data.json
-        try:
-            dict_file = jsontools.load(filetools.read(file_settings))
-            dict_settings = dict_file.get('settings', {})
-        except EnvironmentError:
-            logger.error("ERROR when reading the file: %s" % file_settings)
-
-    dict_settings[name] = value
-
-    # we check if dict_file exists and it is a dictionary, if not we create it
-    if dict_file is None or not dict_file:
+    dict_file = jsontools.read_settings(file_settings)
+    if dict_file is None:
+        # damaged file: a copy is kept before starting again
+        filetools.copy(file_settings, file_settings + '.bk', silent=True)
         dict_file = {}
 
+    dict_settings = dict_file.get('settings') or {}
+    dict_settings[name] = value
     dict_file['settings'] = dict_settings
 
-    # Creamos el archivo ../settings/channel_data.json
-    json_data = jsontools.dump(dict_file)
-    if not filetools.write(file_settings, json_data, silent=True):
+    # We create the file ../settings/channel_data.json
+    if not jsontools.write_settings(file_settings, dict_file):
         logger.error("ERROR saving file: %s" % file_settings)
         return None
 

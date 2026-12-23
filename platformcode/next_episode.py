@@ -11,7 +11,7 @@ import threading
 from platformcode import config, logger
 
 _in_visione = None        # come _registrato, film compresi: serve a "Continua a guardare"
-_film = None              # il film aperto da una collezione del canale tmdb, con "Film successivo nelle collezioni"
+_film = None              # il film aperto dal canale tmdb: la collezione, se non si sa, si cerca quando il video parte
 _registrato = None        # l'episodio scelto nel canale: da qui alla riproduzione si resta nello stesso processo
 
 
@@ -21,9 +21,14 @@ def registra(item):
     if item.per_download:
         return
     _in_visione = item.clone()
-    _film = item.clone() if item.contentType == 'movie' and item.collezione_aperta else None
+    _film = item.clone() if item.contentType == 'movie' and item.channel == 'tmdb' and _film_ammesso(item) else None
     # si guardano i numeri: al click contentType puo essere ancora quello della serie
     _registrato = item.clone() if item.contentType != 'movie' and all(numeri(item)) else None
+
+
+def _film_ammesso(item):
+    # "Dove" nel canale tmdb: 0 solo i film aperti da una collezione, 1 tutti
+    return bool(item.collezione_aperta or config.get_setting('film_successivo_dove', 'tmdb'))
 
 
 def numeri(item):
@@ -87,11 +92,22 @@ def _stesso_film(corrente, video):
 def minuti_film():
     # quanto prima della fine compare la finestra del film successivo: 0 se l'impostazione del canale tmdb e spenta
     try:
-        if config.get_setting('film_successivo', 'tmdb'):
+        if config.get_setting('film_successivo_modo', 'tmdb'):
             return int(config.get_setting('film_successivo_minuti', 'tmdb') or 0) + 1
     except (TypeError, ValueError):
         pass
     return 0
+
+
+def con_film_successivo(video):
+    # il video in corso e' un film del canale tmdb, con l'impostazione accesa
+    return bool(_film and minuti_film() and _stesso_film(_film, video))
+
+
+def film_automatico():
+    # "Vai al film successivo nelle collezioni" nel canale tmdb, con le voci dell'episodio successivo: 0 disabilitato, 1 automatico
+    # (parte da solo a fine film), 2 manuale (solo con "Guarda ora")
+    return config.get_setting('film_successivo_modo', 'tmdb') == 1
 
 
 def _pulisci(testo):
