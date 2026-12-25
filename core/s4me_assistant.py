@@ -895,6 +895,16 @@ def _watch_click(domain, done):
             return
 
 
+def _page_loaded(data, html):
+    """False se l'app non e riuscita ad aprire il sito: errore di rete o di certificato, pagina vuota."""
+    if data.get("loadError") or not html:
+        return False
+    if not str(data.get("url") or "").lower().startswith("http"):
+        return False
+    # senza titolo e quasi senza contenuto e la pagina bianca lasciata da un caricamento fallito
+    return bool((data.get("title") or "").strip()) or len(html) > 2000
+
+
 def _resolve_with_app(domain):
     """Apre la pagina nella WebView dell'app (telefono o stesso dispositivo) e raccoglie i cookie."""
     import json
@@ -942,7 +952,17 @@ def _resolve_with_app(domain):
         cookies = [c for c in data.get("cookies", []) if c.get("name")]
         if not any(c["name"] == CF_NAME for c in cookies):
             html = next((s.get("source") for s in data.get("htmlSources") or [] if s.get("source")), "")
-            if html and not is_protection_detected(html):
+            challenge = is_protection_detected(html)
+            if (html or data.get("loadError")) and not challenge and not _page_loaded(data, html):
+                # l'app non ha aperto il sito (es. indirizzo bloccato dal provider): non si sa se ha una
+                # verifica, quindi non si segna tra i siti che non ce l'hanno
+                logger.error("S4Me: app, pagina di %s non caricata (%s)"
+                             % (domain, data.get("loadError") or "pagina vuota"))
+                if attempt >= min(2, attempts):
+                    return False
+                time.sleep(2)
+                continue
+            if html and not challenge:
                 # l'app ha aperto il sito senza nessuna verifica: la verifica vista da Kodi riguarda solo
                 # un indirizzo (es. la vecchia ricerca di GuardaserieX), non il sito. Inutile riaprire
                 # l'app o chiedere un clic: per un po' non la si richiama per questo dominio
