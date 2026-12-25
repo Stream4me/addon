@@ -508,6 +508,25 @@ def pick_video(videos, ita):
 _SCHEDE = {}    # {id dell'anime: (dati del sito, episodi)} dell'ultima pagina letta
 
 
+def lingua_videoteca(item, episodes):
+    # negli aggiornamenti la lingua non arriva: si ricava dal video gia salvato
+    # (il campo contentLanguage dei .json non e' affidabile)
+    from core import filetools, videolibrarytools
+    if not item.path:
+        return ''
+    # path e' relativo nell'aggiornamento automatico, completo in quello manuale
+    nome = re.split(r'[/\\]', item.path.rstrip('/\\'))[-1]
+    folder = filetools.join(videolibrarytools.TVSHOWS_PATH, nome)
+    lingue = {str(v.get('id')): v.get('language') for ep in episodes for v in ep.get('videos') or []}
+    for name in sorted(filetools.listdir(folder)):
+        if name.endswith(' [animeunity].json'):
+            url = support.Item().fromjson(filetools.read(filetools.join(folder, name))).url
+            lingua = lingue.get(url.rstrip('/').split('/')[-1])
+            if lingua:
+                return 'ITA' if lingua == 'ita' else 'Sub-ITA'
+    return ''
+
+
 def get_episodes(item):
     m = re.search(r'(.*?/anime/\d+-[^/?#]+)', item.url or '')
     if not m:
@@ -542,7 +561,14 @@ def get_episodes(item):
 
     _SCHEDE[anime_id] = (props.get('anime') or {}, episodes)
 
-    ita = getattr(item, 'contentLanguage', '') == 'ITA'
+    # solo negli aggiornamenti: durante l'aggiunta il comportamento resta quello originale
+    if item.action in ('get_seasons', 'update_tvshow', 'add_local_episodes', 'remove_local_episodes') and not item.contentLanguage:
+        item.contentLanguage = lingua_videoteca(item, episodes)
+        if item.path and not item.contentLanguage:
+            # in videoteca, se la lingua non e' certa, non si aggiunge nulla
+            logger.info('AnimeUnity: lingua non determinata, nessun episodio aggiunto: ' + item.path)
+            return [], base
+    ita = item.contentLanguage == 'ITA'
     out = []
     for ep in episodes:
         video = pick_video(ep.get('videos') or [], ita)
