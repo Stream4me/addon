@@ -1589,7 +1589,7 @@ def open_app():
 
 # ---------------------------------------------------------------- aggiornamento dell'app
 
-APP_UPDATE_JSON = "https://github.com/aandroide/Assistant/releases/download/latest/update.json"
+APP_UPDATE_JSON = "https://github.com/Stream4me/Assistant/releases/download/latest/update.json"
 # quanto si aspetta l'aggiornamento prima di far partire comunque la ricerca
 APP_UPDATE_WAIT = 180
 # la release si ricontrolla dopo 30 minuti; con "Dopo" la stessa versione non si richiede per 24 ore
@@ -2523,7 +2523,7 @@ def _notify_dns_blocked(domain):
 # DOWNLOAD E INSTALLAZIONE DELL'APK
 # ============================================================================
 
-DEFAULT_APK_URL = "https://github.com/aandroide/Assistant/releases/latest/download/S4MeAssistant.apk"
+DEFAULT_APK_URL = "https://github.com/Stream4me/Assistant/releases/latest/download/S4MeAssistant.apk"
 DEFAULT_APK_DIR = "/storage/emulated/0/Download/kodi_apk/"
 
 
