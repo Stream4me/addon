@@ -2547,17 +2547,18 @@ def _apk_download_dir():
     return folder
 
 
-# Gestori file conosciuti: nome del pacchetto, nome da mostrare, se sa aprirsi direttamente su una cartella
+# Gestori file conosciuti: nome del pacchetto, nome da mostrare, come si apre direttamente sulla cartella dell'APK
+# ("documento": indirizzo dei documenti di Android; "cartella": percorso, con la schermata da aprire; None: non si sa)
 FILE_MANAGERS = (
-    ("com.alphainventor.filemanager", "File Manager +", True),
-    ("com.ghisler.android.TotalCommander", "Total Commander", False),
-    ("com.lonelycatgames.Xplore", "X-plore", False),
-    ("com.cxinventor.file.explorer", "Cx Gestore file", False),
-    ("pl.solidexplorer2", "Solid Explorer", False),
-    ("com.estrongs.android.pop", "ES Gestore file", False),
-    ("com.mixplorer", "MiXplorer", False),
-    ("me.zhanghai.android.files", "Material Files", False),
-    ("com.google.android.apps.nbu.files", "Files di Google", False),
+    ("com.alphainventor.filemanager", "File Manager +", "documento"),
+    ("com.ghisler.android.TotalCommander", "Total Commander", "cartella"),
+    ("com.lonelycatgames.Xplore", "X-plore", None),
+    ("com.cxinventor.file.explorer", "Cx Gestore file", None),
+    ("pl.solidexplorer2", "Solid Explorer", None),
+    ("com.estrongs.android.pop", "ES Gestore file", None),
+    ("com.mixplorer", "MiXplorer", None),
+    ("me.zhanghai.android.files", "Material Files", None),
+    ("com.google.android.apps.nbu.files", "Files di Google", None),
 )
 
 
@@ -2585,18 +2586,27 @@ def _open_apk_folder(path):
     if choice < 0:
         platformtools.dialog_ok("S4Me Assistant", "APK salvato in:\n%s\nPuoi aprirlo quando vuoi dal gestore file." % where)
         return
-    package, name, opens_folder = managers[choice]
+    package, name, mode = managers[choice]
     import xbmc
+    folder = os.path.dirname(where)
+    if not path.startswith("/storage/emulated/0/"):
+        mode = None
+    # La schermata da aprire si puo indicare solo da Kodi 20
+    if mode == "cartella" and config.get_platform(True)["num_version"] < 20:
+        mode = None
     # Il nome dell'app va sempre indicato: con il nome vuoto Kodi 22 si chiude
-    if opens_folder and path.startswith("/storage/emulated/0/"):
+    if mode == "documento":
         try:
             from urllib.parse import quote
         except ImportError:
             from urllib import quote
-        folder = os.path.dirname(where)
         xbmc.executebuiltin('StartAndroidActivity("%s","android.intent.action.VIEW","resource/folder",'
                             '"content://com.android.externalstorage.documents/document/%s")'
                             % (package, quote("primary:" + folder, safe="")))
+    elif mode == "cartella":
+        # /sdcard e non /storage: Kodi 22 trasforma gli indirizzi che iniziano con /storage, e l'app non li capirebbe
+        xbmc.executebuiltin('StartAndroidActivity("%s","android.intent.action.VIEW","resource/folder",'
+                            '"folder:///sdcard/%s","","","","","%s.TotalCommander")' % (package, folder, package))
     else:
         platformtools.dialog_ok("S4Me Assistant", "Si apre %s.\nCerca il file in:\n%s" % (name, where))
         xbmc.executebuiltin('StartAndroidActivity("%s")' % package)
