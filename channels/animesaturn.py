@@ -181,16 +181,26 @@ def newest(categoria):
 def peliculas(item):
     anime = True
     action = 'check'
+    item.contentType = 'undefined'
     data = item.data if item.data else get_data(item.url)
 
     patron = r'<a href="(?P<url>/anime/[^"]+)" class="ac group">\s*'
     patron += r'<div class="ac__poster">\s*'
     patron += r'<img src="(?P<thumb>[^"]+)"\s+alt="[^"]*"'
-    patron += r'.*?</div>\s*<div class="ac__caption">\s*'
-    patron += r'<h3 class="ac__title">(?P<title>[^<]+)</h3>\s*'
+    patron += r'.*?(?:ac__type-badge">(?P<tipo>[^<]+)<.*?)?</div>\s*<div class="ac__caption">\s*'
+    # "(ITA)" e' nel titolo: va passato come lingua, altrimenti finisce nella ricerca su TMDB
+    patron += r'<h3 class="ac__title">(?P<title>[^<]+?)\s*(?:\((?P<lang>ITA)\)\s*)?</h3>\s*'
     patron += r'<p class="ac__sub">(?P<sub>[^<]+)</p>'
 
     next_page = support.match(data, patron=r'href="(?P<url>[^"]+)"[^>]*rel="next"').match
+
+    def itemHook(item):
+        # con il tipo giusto TMDB cerca solo tra i film o solo tra le serie
+        item.contentType = 'movie' if str(item.tipo).strip() == 'Movie' else 'tvshow'
+        if not item.contentLanguage:
+            item.contentLanguage = 'Sub-ITA'
+            item.title += support.typo(item.contentLanguage, '_ [] color std')
+        return item
 
     def itemlistHook(itemlist):
         if next_page:
@@ -216,6 +226,9 @@ def episodios(item):
         return item
 
     def fullItemlistHook(itemlist):
+        # stessa lingua per tutti: se manca negli episodi, aggiungendo alla videoteca viene chiesta
+        for it in itemlist:
+            it.contentLanguage = item.contentLanguage
         from channels import tmdb_anime
         if item.contentType == 'movie' and len(itemlist) and not tmdb_anime.dalla_videoteca():
             video = [it for it in itemlist if it.action == 'findvideos']

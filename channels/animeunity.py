@@ -561,14 +561,16 @@ def get_episodes(item):
 
     _SCHEDE[anime_id] = (props.get('anime') or {}, episodes)
 
+    lingua = item.contentLanguage
     # solo negli aggiornamenti: durante l'aggiunta il comportamento resta quello originale
-    if item.action in ('get_seasons', 'update_tvshow', 'add_local_episodes', 'remove_local_episodes') and not item.contentLanguage:
-        item.contentLanguage = lingua_videoteca(item, episodes)
-        if item.path and not item.contentLanguage:
+    if item.action in ('get_seasons', 'update_tvshow', 'add_local_episodes', 'remove_local_episodes') and not lingua:
+        # non si scrive in item: e' lo stesso per tutti i canali della serie, al successivo farebbe chiedere la lingua
+        lingua = lingua_videoteca(item, episodes)
+        if item.path and not lingua:
             # in videoteca, se la lingua non e' certa, non si aggiunge nulla
             logger.info('AnimeUnity: lingua non determinata, nessun episodio aggiunto: ' + item.path)
             return [], base
-    ita = item.contentLanguage == 'ITA'
+    ita = lingua == 'ITA'
     out = []
     for ep in episodes:
         video = pick_video(ep.get('videos') or [], ita)

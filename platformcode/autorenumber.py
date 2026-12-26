@@ -48,11 +48,16 @@ def load(item):
 
 def write(item, json):
     logger.debug()
-    js = jsontools.load(open(filename(item), "r").read())
+    # il file del canale puo non esistere ancora: leggere le impostazioni non lo crea
+    fname = filename(item)
+    js = jsontools.read_settings(fname)
+    if js is None:
+        # file rovinato: se ne tiene una copia prima di riscriverlo
+        filetools.copy(fname, fname + '.bk', silent=True)
+        js = {}
     js[RENUMBER] = json
-    with open(filename(item), "w") as file:
-        file.write(jsontools.dump(js))
-        file.close()
+    if not jsontools.write_settings(fname, js):
+        logger.error('ERROR saving file: %s' % fname)
 
 def b64(json, mode = 'encode'):
     if PY3: json = bytes(json, 'ascii')
@@ -233,8 +238,9 @@ class autorenumber():
         else:
             firstep = 0
             if self.season > 1:
+                # "Titolo 3" puo non essere una stagione di TMDB, che a volte ne ha una sola
                 for c in range(1, self.season):
-                    firstep += self.seasonsdict[str(c)]
+                    firstep += self.seasonsdict.get(str(c), 0)
             firstep += self.episode - 1
             count = 0
             if self.epdict:
@@ -403,12 +409,13 @@ def SelectreNumeration(opt, itemlist, manual=False):
                             s += 1
                             self.getControl(S).setLabel(str(s))
                     elif focus in [E]:
-                        if self.seasonsdict[str(s)] > e:
+                        if self.seasonsdict.get(str(s), 0) > e:
                             e += 1
                             self.getControl(E).setLabel(str(e))
                 elif action in [DOWN]:
                     if focus in [S]:
-                        if str(s - 1) in self.seasonsdict: s -= 1
+                        # la stagione proposta puo non esistere su TMDB: si scende alla prima che c'e
+                        s = max([int(n) for n in self.seasonsdict if int(n) < s] or [s])
                         self.getControl(S).setLabel(str(s))
                     elif focus in [E]:
                         if e > 1: e -= 1
