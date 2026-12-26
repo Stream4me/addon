@@ -2547,6 +2547,61 @@ def _apk_download_dir():
     return folder
 
 
+# Gestori file conosciuti: nome del pacchetto, nome da mostrare, se sa aprirsi direttamente su una cartella
+FILE_MANAGERS = (
+    ("com.alphainventor.filemanager", "File Manager +", True),
+    ("com.ghisler.android.TotalCommander", "Total Commander", False),
+    ("com.lonelycatgames.Xplore", "X-plore", False),
+    ("com.cxinventor.file.explorer", "Cx Gestore file", False),
+    ("pl.solidexplorer2", "Solid Explorer", False),
+    ("com.estrongs.android.pop", "ES Gestore file", False),
+    ("com.mixplorer", "MiXplorer", False),
+    ("me.zhanghai.android.files", "Material Files", False),
+    ("com.google.android.apps.nbu.files", "Files di Google", False),
+)
+
+
+def _installed_file_managers():
+    """Gestori file installati, tra quelli conosciuti."""
+    try:
+        import xbmcvfs
+        dirs, files = xbmcvfs.listdir("androidapp://sources/apps/")
+        apps = set(name.strip("/").split("/")[-1] for name in list(dirs) + list(files))
+    except Exception as e:
+        logger.error("S4Me: elenco delle app non disponibile: %s" % e)
+        return []
+    return [fm for fm in FILE_MANAGERS if fm[0] in apps]
+
+
+def _open_apk_folder(path):
+    """Fa scegliere con quale gestore file aprire la cartella dell'APK: Kodi non puo installarlo da solo."""
+    from platformcode import platformtools
+    managers = _installed_file_managers()
+    where = path.replace("/storage/emulated/0/", "")
+    if not managers:
+        platformtools.dialog_ok("S4Me Assistant", "APK salvato in:\n%s\nAprilo con un gestore file per installarlo." % where)
+        return
+    choice = platformtools.dialog_select("APK scaricato. Con cosa vuoi aprirlo?", [fm[1] for fm in managers])
+    if choice < 0:
+        platformtools.dialog_ok("S4Me Assistant", "APK salvato in:\n%s\nPuoi aprirlo quando vuoi dal gestore file." % where)
+        return
+    package, name, opens_folder = managers[choice]
+    import xbmc
+    # Il nome dell'app va sempre indicato: con il nome vuoto Kodi 22 si chiude
+    if opens_folder and path.startswith("/storage/emulated/0/"):
+        try:
+            from urllib.parse import quote
+        except ImportError:
+            from urllib import quote
+        folder = os.path.dirname(where)
+        xbmc.executebuiltin('StartAndroidActivity("%s","android.intent.action.VIEW","resource/folder",'
+                            '"content://com.android.externalstorage.documents/document/%s")'
+                            % (package, quote("primary:" + folder, safe="")))
+    else:
+        platformtools.dialog_ok("S4Me Assistant", "Si apre %s.\nCerca il file in:\n%s" % (name, where))
+        xbmc.executebuiltin('StartAndroidActivity("%s")' % package)
+
+
 def download_apk():
     """Scarica l'APK dall'indirizzo impostato (o usa un percorso locale) e prova ad avviare l'installazione."""
     from platformcode import platformtools
@@ -2587,12 +2642,7 @@ def download_apk():
         platformtools.dialog_ok("S4Me Assistant", "File non trovato:\n%s" % path)
         return False
     if _is_android():
-        import xbmc
-        xbmc.executebuiltin('StartAndroidActivity("","android.intent.action.VIEW",'
-                            '"application/vnd.android.package-archive","file://%s")' % path)
-    if _is_android():
-        platformtools.dialog_ok("S4Me Assistant",
-                                "APK salvato in:\n%s\nSe l'installazione non parte, aprilo dal gestore file." % path)
+        _open_apk_folder(path)
     else:
         platformtools.dialog_ok("S4Me Assistant",
                                 "Questo non e un dispositivo Android: l'APK e stato solo scaricato in:\n%s\n"

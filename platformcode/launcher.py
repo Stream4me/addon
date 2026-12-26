@@ -157,9 +157,11 @@ def run(item=None):
             platformtools.dialog_notification(config.get_localized_string(20000), config.get_localized_string(60011), time=2000, sound=False)
 
         # S4Me Assistant: apri l'app
+        # (qui e nelle due voci sotto le impostazioni si chiudono con OK: con Annulla il bypass appena attivato tornerebbe spento)
         elif item.action == "s4me_open_app":
             import xbmc
-            xbmc.executebuiltin('Dialog.Close(addonsettings)')
+            from core import trakt_tools
+            trakt_tools._close_settings_dialog()
             try:
                 xbmc.executebuiltin('StartAndroidActivity("com.s4me.assistant","","","com.s4me.assistant.MainActivity")')
                 platformtools.dialog_notification("S4Me Assistant", "Apertura app...", time=2000, sound=False)
@@ -180,9 +182,8 @@ def run(item=None):
 
         # S4Me Assistant: test connessione
         elif item.action == "s4me_test":
-            import xbmc
-            xbmc.executebuiltin('Dialog.Close(addonsettings)')
-            from core import s4me_assistant
+            from core import s4me_assistant, trakt_tools
+            trakt_tools._close_settings_dialog()
             platformtools.dialog_notification("Test connessione", "Prova in corso...", time=3000, sound=False)
             success, message, complete = s4me_assistant.test_connection()
             if complete:
@@ -228,10 +229,9 @@ def run(item=None):
 
         # S4Me Assistant: scarica e installa l'APK
         elif item.action == "s4me_download_apk":
-            import xbmc
-            xbmc.executebuiltin('Dialog.Close(addonsettings)')
             try:
-                from core import s4me_assistant
+                from core import s4me_assistant, trakt_tools
+                trakt_tools._close_settings_dialog()
                 s4me_assistant.download_apk()
             except Exception as e:
                 platformtools.dialog_notification("S4Me Assistant", "Errore: " + str(e), time=4000, sound=False)
