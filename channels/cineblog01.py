@@ -77,6 +77,8 @@ def newest(categoria):
 
 def search(item, text):
     logger.info("search", text)
+    # con l'apostrofo il sito chiede la verifica Cloudflare, con lo spazio risponde e trova gli stessi titoli
+    text = text.replace("'", ' ').replace(u'\u2019', ' ')
     if item.contentType == 'tvshow': item.url = host + '/serietv'
     else: item.url = host
     try:
