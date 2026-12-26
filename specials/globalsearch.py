@@ -324,7 +324,7 @@ class SearchWindow(xbmcgui.WindowXML):
             tmdb_info = tmdb.discovery(self.item, dict_=self.item.discovery)
             results = tmdb_info.results.get('cast',[])
         else:
-            tmdb_info = tmdb.Tmdb(searched_text=self.item.text, search_type=self.item.mode.replace('show', ''))
+            tmdb_info = tmdb.user_search(self.item.text, self.item.mode.replace('show', ''))
             results = tmdb_info.results
 
         for result in results:
@@ -497,6 +497,16 @@ class SearchWindow(xbmcgui.WindowXML):
 
         import time as _time
         search_start = _time.time()
+
+        # i canali abbinano i titoli con le risposte TMDB salvate: se sono di un altro giorno si aggiornano prima,
+        # altrimenti una serie nuova prende i dati di quella vecchia con lo stesso nome (Matlock 2024 e 1986)
+        types = {'movie': ['movie'], 'tvshow': ['tv']}.get(self.item.mode if self.item.mode != 'search' else self.item.type, ['movie', 'tv'])
+        updates = [Thread(target=tmdb.user_search, args=(self.item.text, t)) for t in types]
+        for th in updates:
+            th.daemon = True
+            th.start()
+        for th in updates:
+            th.join(4)
 
         # S4Me Assistant: durante la ricerca globale le verifiche Cloudflare hanno un solo
         # tentativo breve e i siti con verifica non completata si saltano per qualche minuto

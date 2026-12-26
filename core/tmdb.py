@@ -101,6 +101,40 @@ def _cache_is_valid(saved_date):
     return (datetime.datetime.now() - saved_date) <= delta
 
 
+def _cache_key(url):
+    for pat in ('&year=-', '&primary_release_year=-', '&first_air_date_year=-'):
+        url = url.replace(pat, '')
+    return url
+
+
+def user_search(searched_text, search_type):
+    """Ricerca scritta dall'utente: la risposta salvata nei giorni scorsi si aggiorna da sola, perche' una serie
+    appena uscita li' dentro puo' mancare (Harry Potter 2026). Le altre risposte salvate non si toccano."""
+    info = Tmdb(searched_text=searched_text, search_type=search_type)
+    if not info.search_url or not config.get_setting("tmdb_cache", default=False):
+        return info
+
+    key = _cache_key(info.search_url)
+    try:
+        with _db_lock:
+            row = db['tmdb_cache'].get(key)
+        if not row or row[1].date() >= datetime.date.today():
+            return info
+
+        # attesa breve (httptools fa due tentativi): se TMDB non e' raggiungibile la ricerca non deve restare ferma
+        fresh = _to_dict(httptools.downloadpage(info.search_url, cookies=False, ignore_response_code=True, timeout=1.5).json)
+        if 'results' not in fresh:  # TMDB non risponde o da' errore: meglio i risultati vecchi che nessuno
+            return info
+        now = datetime.datetime.now()
+        with _db_lock:
+            db['tmdb_cache'][key] = [fresh, now]
+        _mem_put(key, fresh, now)
+        return Tmdb(searched_text=searched_text, search_type=search_type)
+    except Exception as ex:
+        logger.error("user_search: {}".format(repr(ex)))
+    return info
+
+
 def _to_dict(data):
     """Converte in dict bytes/str provenienti da cache o downloadpage (fallback a literal_eval)."""
     if isinstance(data, dict):
@@ -140,9 +174,7 @@ def cache_response(fn):
             if not config.get_setting("tmdb_cache", default=False) or not cache_enabled:
                 return fn(*args)
 
-            url = args[0]
-            for pat in ('&year=-', '&primary_release_year=-', '&first_air_date_year=-'):
-                url = url.replace(pat, '')
+            url = _cache_key(args[0])
 
             # 1) cache in memoria
             with _mem_lock:
@@ -714,6 +746,7 @@ class Tmdb(object):
 
         self.season = {}
         self.searched_text = kwargs.get('searched_text', '')
+        self.search_url = ''
 
         self.search_id = kwargs.get('id_Tmdb', '')
         self.search_text = _RE_BRACKETS.sub('', self.searched_text).strip()
@@ -865,6 +898,7 @@ class Tmdb(object):
                     url += '&primary_release_year=%s' % self.search_year
                 else:
                     url += '&first_air_date_year=%s' % self.search_year
+            self.search_url = url
 
             searching = self.search_text.capitalize()
             logger.debug("[Tmdb.py] Searching %s on page %s:\n%s" % (searching, page, url))

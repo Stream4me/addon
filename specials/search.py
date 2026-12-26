@@ -120,7 +120,7 @@ def new_search(item):
         return actor_list(item)
 
     if item.mode != 'all':
-        tmdb_info = tmdb.Tmdb(searched_text=searched_text, search_type=item.mode.replace('show', ''))
+        tmdb_info = tmdb.user_search(searched_text, item.mode.replace('show', ''))
         results = tmdb_info.results
         for result in results:
             result = tmdb_info.get_infoLabels(result, origen=result)
