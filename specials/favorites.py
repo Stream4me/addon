@@ -1,19 +1,19 @@
 # -*- coding: utf-8 -*-
 # ------------------------------------------------------------
-# List of favorite videos
+# Elenco dei video preferiti
 # ------------------------------------------------------------
 
 import os, time
 
-from core import filetools, scrapertools
+import xbmc
+
+from core import filetools, jsontools, scrapertools
 from core.item import Item
 from platformcode import config, logger, platformtools
 
 try:
-    # We set the path to favorites.xml
+    # Percorso del file favourites.xml
     if config.is_xbmc():
-        import xbmc
-
         FAVOURITES_PATH = xbmc.translatePath("special://profile/favourites.xml")
     else:
         FAVOURITES_PATH = os.path.join(config.get_data_path(), "favourites.xml")
@@ -23,15 +23,46 @@ except:
     logger.error(traceback.format_exc())
 
 
+PLUGIN_URL = "plugin://plugin.video.%s/?" % config.PLUGIN_NAME
+
+
+# Kodi tiene i preferiti in memoria: quello che si scrive in favourites.xml mentre è aperto non viene visto e si perde alla prima modifica.
+# Per questo si leggono e si modificano chiedendolo a Kodi
+def kodi_rpc(method, params):
+    answer = jsontools.load(xbmc.executeJSONRPC(jsontools.dump({'jsonrpc': '2.0', 'id': 1, 'method': method, 'params': params})))
+    if 'error' in answer: logger.error('%s: %s' % (method, answer['error']))
+    return answer.get('result')
+
+
+def kodi_favourites():
+    result = kodi_rpc('Favourites.GetFavourites', {'properties': ['window', 'windowparameter', 'path', 'thumbnail']}) or {}
+    return result.get('favourites') or []
+
+
+def favourite_url(fav):
+    return fav.get('windowparameter') or fav.get('path') or ''
+
+
+# Kodi ha un solo comando: aggiunge il preferito, oppure lo toglie se esiste già
+def toggle_favourite(fav):
+    params = dict((k, fav[k]) for k in ('title', 'type', 'thumbnail', 'window', 'windowparameter', 'path') if fav.get(k))
+    return kodi_rpc('Favourites.AddFavourite', params) == 'OK'
+
+
+def find_favourite(title):
+    for fav in kodi_favourites():
+        if fav['title'] == title and favourite_url(fav).startswith(PLUGIN_URL):
+            return fav
+
+
 def mainlist(item):
     logger.debug()
     itemlist = []
 
-    for name, thumb, data in read_favourites():
-        if "plugin://plugin.video.%s/?" % config.PLUGIN_NAME in data:
-            url = scrapertools.find_single_match(data, 'plugin://plugin.video.%s/\?([^;]*)' % config.PLUGIN_NAME).replace("&quot", "")
-
-            item = Item().fromurl(url)
+    for fav in kodi_favourites():
+        name, thumb, url = fav['title'], fav.get('thumbnail', ''), favourite_url(fav)
+        if url.startswith(PLUGIN_URL):
+            item = Item().fromurl(url[len(PLUGIN_URL):])
             item.title = name
             item.thumbnail = thumb
             item.isFavourite = True
@@ -41,11 +72,11 @@ def mainlist(item):
             elif type(item.context) != list:
                 item.context = []
 
-            item.context.extend([{"title": config.get_localized_string(30154),  # "Remove from favorites "
+            item.context.extend([{"title": config.get_localized_string(30154),  # Rimuovi dai preferiti
                                   "action": "delFavourite",
                                   "channel": "favorites",
                                   "from_title": item.title},
-                                 {"title": config.get_localized_string(70278), # Rename
+                                 {"title": config.get_localized_string(70278), # Rinomina
                                   "action": "renameFavourite",
                                   "channel": "favorites",
                                   "from_title": item.title}
@@ -84,19 +115,17 @@ def addFavourite(item):
     logger.debug()
     # logger.debug(item.tostring('\n'))
 
-    # If you get here through the context menu, you must retrieve the action and channel parameters
+    # Se si arriva dal menu contestuale, vanno recuperati i parametri action e channel
     if item.from_action:
         item.__dict__["action"] = item.__dict__.pop("from_action")
     if item.from_channel:
         item.__dict__["channel"] = item.__dict__.pop("from_channel")
 
-    favourites_list = read_favourites()
-    data = "ActivateWindow(10025,&quot;plugin://plugin.video.%s/?" % config.PLUGIN_NAME + item.tourl() + "&quot;,return)"
     titulo = item.title.replace('"', "'")
-    favourites_list.append((titulo, item.thumbnail, data))
+    fav = {'title': titulo, 'type': 'window', 'thumbnail': item.thumbnail, 'window': 'videos', 'windowparameter': PLUGIN_URL + item.tourl()}
 
-    if save_favourites(favourites_list):
-        platformtools.dialog_ok(config.get_localized_string(30102), titulo + '\n' + config.get_localized_string(30108))  # 'added to favorites'
+    if any(favourite_url(f) == fav['windowparameter'] for f in kodi_favourites()) or toggle_favourite(fav):
+        platformtools.dialog_ok(config.get_localized_string(30102), titulo + '\n' + config.get_localized_string(30108))  # aggiunto ai preferiti
 
 
 def delFavourite(item):
@@ -106,36 +135,28 @@ def delFavourite(item):
     if item.from_title:
         item.title = item.from_title
 
-    favourites_list = read_favourites()
-    for fav in favourites_list[:]:
-        if fav[0] == item.title:
-            favourites_list.remove(fav)
-
-            if save_favourites(favourites_list):
-                platformtools.dialog_ok(config.get_localized_string(30102), item.title + '\n' + config.get_localized_string(30105).lower())  # 'Removed from favorites'
-                platformtools.itemlist_refresh()
-            break
+    fav = find_favourite(item.title)
+    if fav and toggle_favourite(fav):
+        platformtools.dialog_ok(config.get_localized_string(30102), item.title + '\n' + config.get_localized_string(30105).lower())  # rimosso dai preferiti
+        platformtools.itemlist_refresh()
 
 
 def renameFavourite(item):
     logger.debug()
     # logger.debug(item.tostring('\n'))
 
-    # Find the item we want to rename in favorites.xml
-    favourites_list = read_favourites()
-    for i, fav in enumerate(favourites_list):
-        if fav[0] == item.from_title:
-            # open keyboard
-            new_title = platformtools.dialog_input(item.from_title, item.title)
-            if new_title:
-                favourites_list[i] = (new_title, fav[1], fav[2])
-                if save_favourites(favourites_list):
-                    platformtools.dialog_ok(config.get_localized_string(30102), item.from_title + '\n' + config.get_localized_string(60086) + '\n' + new_title)  # 'Removed from favorites'
-                    platformtools.itemlist_refresh()
+    fav = find_favourite(item.from_title)
+    if fav:
+        # apre la tastiera
+        new_title = platformtools.dialog_input(item.from_title, item.title)
+        if new_title and new_title != fav['title'] and toggle_favourite(fav):
+            toggle_favourite(dict(fav, title=new_title))
+            platformtools.dialog_ok(config.get_localized_string(30102), item.from_title + '\n' + config.get_localized_string(60086) + '\n' + new_title)  # rinominato
+            platformtools.itemlist_refresh()
 
 
 ##################################################
-# Features to migrate old favorites (.txt)
+# Funzioni per convertire i vecchi preferiti (.txt)
 def readbookmark(filepath):
     logger.debug()
     try:
@@ -172,7 +193,7 @@ def readbookmark(filepath):
     except:
         plot = lines[4].strip()
 
-    # ContentTitle and channel fields added
+    # Aggiunti i campi contentTitle e channel
     if len(lines) >= 6:
         try:
             contentTitle = urllib.unquote_plus(lines[5].strip())
@@ -195,7 +216,7 @@ def readbookmark(filepath):
 
 
 def check_bookmark(readpath):
-    # Create a list with favorite entries
+    # Crea un elenco con i preferiti trovati
     itemlist = []
 
     if readpath.startswith("special://") and config.is_xbmc():
@@ -203,12 +224,12 @@ def check_bookmark(readpath):
         readpath = xbmc.translatePath(readpath)
 
     for fichero in sorted(filetools.listdir(readpath)):
-        # Old files (".txt")
+        # Vecchi file (".txt")
         if fichero.endswith(".txt"):
-            # We wait 0.1 seconds between files, so that the file names do not overlap
+            # Attesa di 0,1 secondi tra un file e l'altro, per non sovrapporre i nomi dei file
             time.sleep(0.1)
 
-            # We get the item from the .txt
+            # Ricava l'item dal file .txt
             canal, titulo, thumbnail, plot, server, url, contentTitle = readbookmark(filetools.join(readpath, fichero))
             if canal == "":
                 canal = "favorites"
@@ -218,7 +239,7 @@ def check_bookmark(readpath):
             filetools.rename(filetools.join(readpath, fichero), fichero[:-4] + ".old")
             itemlist.append(item)
 
-    # If there are Favorites to save
+    # Se ci sono preferiti da salvare
     if itemlist:
         favourites_list = read_favourites()
         for item in itemlist:
@@ -228,7 +249,7 @@ def check_bookmark(readpath):
             logger.debug("Correct txt to xml conversion")
 
 
-# This will only work when migrating from previous versions, there is no longer a "bookmarkpath"
+# Serve solo a chi arriva da versioni precedenti: "bookmarkpath" non esiste più
 try:
     if config.get_setting("bookmarkpath") != "":
         check_bookmark(config.get_setting("bookmarkpath"))

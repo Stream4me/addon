@@ -176,10 +176,7 @@ def peliculas_genere(item):
         start = (pag - 1) * PAGE_SIZE
         paged = itemlist[start:start + PAGE_SIZE]
         if start + PAGE_SIZE < len(itemlist):
-            nxt = item.clone(action='peliculas_genere')
-            nxt.page = pag + 1
-            nxt.title = '[B][COLOR cyan]>> Pagina successiva <<[/COLOR][/B]'
-            paged.append(nxt)
+            support.nextPage(paged, item, function_or_level='peliculas_genere').page = pag + 1
         return paged
 
     return locals()

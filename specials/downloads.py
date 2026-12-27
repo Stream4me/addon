@@ -616,7 +616,9 @@ def download_hls(url, item):
         if m:
             headers = [['Referer', m.group(1) + '/']]
 
-    dest = hlsdl.download(url, base, headers=headers)
+    # il server video di vidxgo smette di rispondere se riceve troppe richieste insieme: un pezzo alla volta
+    workers = 1 if item.server == 'vidxgo' else hlsdl.WORKERS
+    dest = hlsdl.download(url, base, headers=headers, workers=workers)
 
     if dest and filetools.exists(dest):
         size = os.path.getsize(dest)
@@ -624,7 +626,8 @@ def download_hls(url, item):
         if size < 5000000:                      # stessa sanita' del ramo Downloader
             status = STATUS_CODES.error
     else:
-        size, status = 0, STATUS_CODES.error
+        # Kodi si chiude: annullato, cosi' non si prova un altro server. Si riprende dal menu dei download
+        size, status = 0, STATUS_CODES.canceled if hlsdl.in_chiusura() else STATUS_CODES.error
 
     # downloadFilename resta RELATIVO a DOWNLOAD_PATH (come nel ramo Downloader)
     if dest:
@@ -1029,7 +1032,7 @@ def write_json(item):
     naming += typo(item.contentLanguage, '_ []') if item.contentLanguage else ''
     naming += typo(item.quality, '_ []') if item.quality else ''
 
-    path = filetools.join(DOWNLOAD_LIST_PATH, naming + ".json")
+    path = filetools.join(DOWNLOAD_LIST_PATH, filetools.validate_path(naming) + ".json")
     if filetools.isfile(path):
         filetools.remove(path)
 

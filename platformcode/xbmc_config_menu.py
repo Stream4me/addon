@@ -719,6 +719,10 @@ class SettingsWindow(xbmcgui.WindowXMLDialog):
 
             if cont['type'] == "list" and cont["control"].getId() == id:
                 select = platformtools.dialog_select(config.get_localized_string(30041), cont["lvalues"], self.values[cont["id"]])
+                if select >= 0 and cont.get('on_select'):
+                    # the channel handles the choice at once (ex: opens a multiple selection): False to keep the previous one
+                    channel = __import__('%s.%s' % (self.ch_type, self.channel), None, None, ['%s.%s' % (self.ch_type, self.channel)])
+                    if not getattr(channel, cont['on_select'])(self.item, cont, select): select = -1
                 if select >= 0:
                     cont["label"].setLabel(cont["lvalues"][select])
                     self.values[cont["id"]] = select

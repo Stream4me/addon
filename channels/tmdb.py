@@ -8,6 +8,7 @@
 # Per gli anime si aggiungono i server di AnimeUnity trovati per titolo e data dal modulo tmdb_anime (facoltativo).
 # Tutto il resto lo fa S4Me: autoplay o finestra dei server, e "Cerca negli altri canali" dal menu contestuale.
 
+import re
 import sys
 import time
 from datetime import datetime, timedelta
@@ -501,7 +502,7 @@ def _elemento(r, tipo, base, latini=None):
         info.update(mediatype='movie', title=nome)
         azione = _azione_click(base.channel)
         if data and data > datetime.now().strftime('%Y-%m-%d'):
-            # non ancora uscito: azione propria che mostra solo l'avviso. Con findvideos il launcher di S4Me aggiunge la
+            # non ancora uscito: azione propria che mostra l'avviso. Con findvideos il launcher di S4Me aggiunge la
             # notifica "Nessun elemento da visualizzare" e dopo il primo click l'avviso non compariva piu
             azione = 'non_uscito'
         menu = [{'title': 'Vai alla collezione', 'action': 'collezione_del_film', 'channel': base.channel}]
@@ -643,7 +644,7 @@ SCOPRI_ORDINI = [('Popolarità', 'popularity.desc', 'popularity.desc'), ('Voto',
 SCOPRI_ETA = {'movie': ['T', '6+', '10+', '14+', '18+'], 'tv': ['T', 'VM14', 'VM18']}
 # piattaforme mostrate subito nella finestra (id TMDB), le altre sono in "Scegli..."
 SCOPRI_PIATTAFORME = [8, 119, 337, 350, 39, 29, 531, 1899, 222, 359, 109, 283, 300]
-SCOPRI_SCEGLI = 'Scegli...'
+SCOPRI_SCEGLI = 'Scegli più voci...'
 
 # Voce Studio (film) e Rete (serie) dei filtri: i principali con il codice di TMDB, senza doverli scrivere. Gli studi
 # su TMDB sono centinaia di migliaia: per gli altri c'e "Cerca un altro..." (id 0) che fa scrivere il nome
@@ -1205,18 +1206,18 @@ def _scopri_finestra(item, tipo, filtri):
                           'lvalues': [c[0] for c in coppie], 'enabled': True, 'visible': True})
 
     def multiplo(chiave, etichetta, vuoto, subito, tutte):
-        # un valore solo dall'elenco, oppure "Scegli..." per prenderne piu di uno dopo l'OK
+        # un valore solo dall'elenco, oppure "Scegli piu voci..." che apre subito la scelta multipla (scopri_scegli_voci)
         scelti = filtri.get(chiave) or []
         ids = [x[0] for x in subito]
-        voce = SCOPRI_SCEGLI
+        voce, segnati = SCOPRI_SCEGLI, []
         if len(scelti) == 1 and scelti[0][0] in ids:
             valori[chiave] = ids.index(scelti[0][0]) + 2
         else:
             valori[chiave] = 1 if scelti else 0
             if scelti:
-                voce = '%s (%s)' % (SCOPRI_SCEGLI, ', '.join(x[1] for x in scelti))
-        scelte[chiave] = {'subito': subito, 'tutte': tutte, 'titolo': etichetta}
-        controlli.append({'id': chiave, 'type': 'list', 'label': etichetta, 'default': 0,
+                voce, segnati = _scopri_voce(scelti), scelti
+        scelte[chiave] = {'subito': subito, 'tutte': tutte, 'titolo': etichetta, 'scelti': segnati}
+        controlli.append({'id': chiave, 'type': 'list', 'label': etichetta, 'default': 0, 'on_select': 'scopri_scegli_voci',
                           'lvalues': [vuoto, voce] + [x[1] for x in subito], 'enabled': True, 'visible': True})
 
     def testo(chiave, etichetta):
@@ -1253,6 +1254,34 @@ def _scopri_finestra(item, tipo, filtri):
     scelta = platformtools.show_channel_settings(list_controls=controlli, dict_values=valori, callback='scopri_filtri',
                                                  caption='Da scoprire: %s' % ('Film' if film else 'Serie TV'), item=contesto)
     return scelta if isinstance(scelta, dict) and scelta.get('percorso') else None
+
+
+def _scopri_voce(scelti):
+    return '%s (%s)' % (SCOPRI_SCEGLI, ', '.join(x[1] for x in scelti))
+
+
+def scopri_scegli_voci(item, controllo, n):
+    # chiamata dalla finestra dei filtri appena si sceglie una voce: con "Scegli piu voci..." si apre subito la scelta
+    # multipla. Falso se viene annullata: nella finestra resta il valore di prima
+    if n != 1:
+        return True
+    scelte = item.scopri_scelte[controllo['id']]
+    scelti = _scopri_scegli(scelte['titolo'], scelte['tutte'], scelte['scelti'])
+    if scelti and any(x[0] == 0 for x in scelti):
+        # "Cerca un altro...": il nome si scrive e si cerca su TMDB
+        scelti = [x for x in scelti if x[0] != 0]
+        testo = platformtools.dialog_input('', scelte['titolo'] + ' da cercare')
+        trovati = _scopri_studi(testo, item.tipo_scopri or 'movie') if testo else None
+        nuovi = [x for x in trovati or [] if x[0] not in [y[0] for y in scelti]]
+        scelti += nuovi
+        # restano nell'elenco, gia segnati, se si riapre la scelta
+        noti = [x[0] for x in scelte['tutte']]
+        scelte['tutte'][-1:-1] = [x for x in nuovi if x[0] not in noti]
+    if not scelti:
+        return False
+    scelte['scelti'] = scelti
+    controllo['lvalues'][1] = _scopri_voce(scelti)
+    return True
 
 
 def _scopri_scegli(titolo, coppie, prima):
@@ -1331,15 +1360,7 @@ def scopri_filtri(item, valori):
             if n > 1:
                 filtri[chiave] = [scelte['subito'][n - 2]]
             elif n == 1:
-                filtri[chiave] = _scopri_scegli(scelte['titolo'], scelte['tutte'], prima.get(chiave))
-                if filtri[chiave] and any(x[0] == 0 for x in filtri[chiave]):
-                    # "Cerca un altro...": il nome si scrive e si cerca su TMDB, come prima
-                    filtri[chiave] = [x for x in filtri[chiave] if x[0] != 0]
-                    testo = platformtools.dialog_input('', scelte['titolo'] + ' da cercare')
-                    trovati = _scopri_studi(testo, tipo) if testo else None
-                    filtri[chiave] += [x for x in trovati or [] if x[0] not in [y[0] for y in filtri[chiave]]]
-                if not filtri[chiave]:
-                    return None
+                filtri[chiave] = scelte['scelti']      # gia scelte con scopri_scegli_voci
         elif n or chiave == 'ordine':
             filtri[chiave] = scelte[n]
     for chiave in ('anno_da', 'anno_a'):
@@ -2577,7 +2598,8 @@ def episodio_successivo(item):
 
 
 def _prossimamente(item):
-    # titolo non ancora uscito: inutile cercarlo, si avvisa e basta
+    # titolo non ancora uscito in Italia: avviso con la data. Con "Cerca anche i titoli non ancora usciti" nelle
+    # impostazioni del canale si puo cercare lo stesso. Restituisce True se ci si deve fermare qui
     data = item.data_uscita
     if not data or data <= datetime.now().strftime('%Y-%m-%d'):
         return False
@@ -2585,14 +2607,20 @@ def _prossimamente(item):
     nome = item.contentSerieName or item.contentTitle or item.fulltitle
     if item.contentType == 'episode' and item.season and item.episode:
         nome += ' %sx%02d' % (item.season, int(item.episode))
-    platformtools.dialog_ok('Prossimamente', '%s\nUscita prevista: %s' % (nome, uscita))
-    return True
+    testo = '%s\nUscita prevista: %s' % (nome, uscita)
+    if not config.get_setting('cerca_non_usciti', 'tmdb'):
+        platformtools.dialog_ok('Prossimamente', testo)
+        return True
+    versione = 'in lingua originale' if item.contentType == 'episode' else 'in lingua originale o ripreso al cinema'
+    return not platformtools.dialog_yesno('Prossimamente', '%s\nSe si trova già, può essere %s. Vuoi cercarlo lo stesso?' % (testo, versione))
 
 
 def non_uscito(item):
-    # click su un film non ancora uscito: solo l'avviso con la data, niente elenco (None, come fa avvia)
-    _prossimamente(item)
-    return None
+    # click su un film o un episodio non ancora uscito: avviso con la data e, se si vuole cercarlo lo stesso, si prosegue
+    # come per gli altri titoli. Niente elenco (None, come fa avvia)
+    if _prossimamente(item):
+        return None
+    return avvia(item.clone(data_uscita='', title=re.sub(r'\[/?(?:COLOR|I)\b[^\]]*\]', '', item.title)))
 
 
 def _scelta_click(canale):

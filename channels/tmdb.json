@@ -48,6 +48,14 @@
 			]
         },
         {
+            "id": "cerca_non_usciti",
+            "type": "bool",
+            "label": "Cerca anche i titoli non ancora usciti",
+            "default": false,
+            "enabled": true,
+            "visible": true
+        },
+        {
             "id": "film_successivo_modo",
             "type": "list",
             "label": "Vai al film successivo nelle collezioni",

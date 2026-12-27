@@ -190,13 +190,16 @@ def mark_auto_as_watched(item):
                 fila = _di_fila(item)
                 limite = config.get_setting('next_ep_still') or 0
                 global ANCORA_QUI
-                ANCORA_QUI = bool(limite) and fila + 1 >= limite
+                manuale = config.get_setting('next_ep') == 2    # parte solo con "Guarda ora": senza risposta ci si ferma
+                ANCORA_QUI = bool(limite) and fila + 1 >= limite and not manuale
                 nextdialog = finestra_successivo(next_ep_type, ANCORA_QUI)
+                if manuale:
+                    _senza_conto(nextdialog, next_ep_type)
                 countdown = max(difference, 1)
                 while in_riproduzione() and not nextdialog.is_exit():
                     nextdialog.countdown(countdown)
                     xbmc.sleep(100)
-                if ANCORA_QUI and not nextdialog.is_exit():
+                if (ANCORA_QUI or manuale) and not nextdialog.is_exit():
                     nextdialog.set_continue_watching(False)
                 if nextdialog.continuewatching:
                     next_episode.next_ep = True
@@ -2124,6 +2127,16 @@ def _salta_in_finestra(finestra, salto):
             salto.in_finestra(finestra, xbmc.Player().getTime())
         except Exception:
             logger.debug('film successivo: tempo del video non letto')
+
+
+def _senza_conto(finestra, stile):
+    # episodio successivo in "Manuale": non parte da solo, quindi al posto del conto alla rovescia c'e una scritta
+    finestra.setProperty('film', 'Episodio successivo')
+    if not finestra.upnext and stile != 1:
+        try:
+            finestra.getControl(3012).setLabel(finestra.getProperty('ep_title') if stile != 2 else '')
+        except Exception:
+            logger.debug('episodio successivo: testo del pulsante non cambiato')
 
 
 def _chiedi_film(stile, in_riproduzione, salto=None):

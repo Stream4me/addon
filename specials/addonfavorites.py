@@ -38,6 +38,10 @@ def fechahora_actual():
 
 PREFIJO_LISTA = 'addonfavorites-'
 
+# Site used to share the lists: no account, short code, the list stays online for the days indicated (365 at most)
+DPASTE = 'https://dpaste.com/'
+DPASTE_DAYS = 365
+
 # Returns the name of the active list (Ex: addonfavorites-default.json)
 def get_lista_activa():
     return config.get_setting('lista_activa', default = PREFIJO_LISTA + 'default.json')
@@ -59,10 +63,8 @@ def save_log_lista_shared(msg):
 # Clean text to use as file name
 def text_clean(txt, disallowed_chars = '[^a-zA-Z0-9\-_()\[\]. ]+', blank_char = ' '):
     import unicodedata
-    try:
+    if not isinstance(txt, unicode): # unicode is a default on python 3
         txt = unicode(txt, 'utf-8')
-    except NameError: # unicode is a default on python 3
-        pass
     txt = unicodedata.normalize('NFKD', txt).encode('ascii', 'ignore')
     txt = txt.decode('utf-8').strip()
     if blank_char != ' ': txt = txt.replace(' ', blank_char)
@@ -127,6 +129,17 @@ class KodfavouritesData(object):
 # Add from context menu
 # ============================
 
+def _identity(item):
+    # Links without url (ex: tmdb channel) are told apart by title, season and episode
+    info = item.infoLabels
+    tmdb_id = info.get('tmdb_id') or item.tmdb
+    if tmdb_id:
+        values = [item.contentType == 'movie', tmdb_id]
+    else:
+        values = [item.args, re.sub(r'\[/?(?:COLOR|B|I)[^\]]*\]', '', item.title or '').strip()]
+    return [str(v or '') for v in values + [item.contentSeason or item.season, item.contentEpisodeNumber or item.episode]]
+
+
 def addFavourite(item):
     logger.debug()
     alfav = KodfavouritesData()
@@ -155,6 +168,12 @@ def addFavourite(item):
             if prop in it.__dict__ and prop in item.__dict__ and it.__dict__[prop] != item.__dict__[prop]:
                 repe = False
                 break
+        if repe and not it.url and not item.url and _identity(it) != _identity(item):
+            repe = False
+        # Sections of a channel can share the url and differ only by args (ex: movies and recently added). A title is recognized by its url
+        if repe and item.url and not (item.fulltitle or item.contentTitle or item.contentSerieName):
+            if [str(it.args or ''), it.contentType] != [str(item.args or ''), item.contentType]:
+                repe = False
         if repe:
             platformtools.dialog_notification(config.get_localized_string(70615), config.get_localized_string(70616))
             return False
@@ -229,6 +248,9 @@ def mostrar_perfil(item):
         it.from_channel = 'addonfavorites'
         it.context = [ {'title': config.get_localized_string(70617), 'channel': item.channel, 'action': 'acciones_enlace',
                         'i_enlace': i_enlace, 'i_perfil': i_perfil} ]
+
+        if it.text_color: # chosen with 'change color'
+            it.title = '[COLOR %s]%s[/COLOR]' % (it.text_color, re.sub(r'\[/?COLOR[^\]]*\]', '', it.title))
 
         it.plot += '[CR][CR]' + config.get_localized_string(70724) + ': ' + it.channel + ' ' + config.get_localized_string(60266) + ': ' + it.action
         if (type(it.extra) is str) and it.extra != '': it.plot += ' Extra: ' + it.extra
@@ -493,7 +515,7 @@ def editar_enlace_lista(item):
     opciones = []
     itemlist_listas = mainlist_listas(item)
     for it in itemlist_listas:
-        if it.lista != '' and '[<---]' not in it.title: # discard item create and active list
+        if it.lista != '' and it.lista != get_lista_activa(): # discard item create and active list, a link moved there would be lost
             opciones.append(it.lista)
 
     if len(opciones) == 0:
@@ -603,7 +625,7 @@ def mainlist_listas(item):
     for fichero in glob.glob(path):
         lista = os.path.basename(fichero)
         nombre = get_name_from_filename(lista)
-        titulo = nombre if lista != lista_activa else nombre
+        titulo = nombre if lista != lista_activa else '[COLOR gold]%s[/COLOR] [<---]' % nombre
 
         itemlist.append(item.clone(action='acciones_lista', lista=lista, title=titulo, folder=False))
 
@@ -723,8 +745,8 @@ def informacion_lista(item):
     if 'downloaded_date' in alfav.info_lista:
         txt += '[CR]' + config.get_localized_string(70636) + ' ' + alfav.info_lista['downloaded_date'] + ' ' + alfav.info_lista['downloaded_from'] + ' ' + config.get_localized_string(70637)
 
-    if 'tinyupload_date' in alfav.info_lista:
-        txt += '[CR]' + config.get_localized_string(70638) + ' ' + alfav.info_lista['tinyupload_date'] + ' ' + config.get_localized_string(70639) + ' [COLOR blue]' + alfav.info_lista['tinyupload_code'] + '[/COLOR]'
+    if 'dpaste_date' in alfav.info_lista:
+        txt += '[CR]' + config.get_localized_string(70638) + ' ' + alfav.info_lista['dpaste_date'] + ' ' + config.get_localized_string(70639) + ' [COLOR blue]' + alfav.info_lista['dpaste_code'] + '[/COLOR]'
 
     txt += '[CR]' + config.get_localized_string(70640) + ' ' + str(len(alfav.user_favorites))
     for perfil in alfav.user_favorites:
@@ -742,46 +764,35 @@ def compartir_lista(item):
         platformtools.dialog_ok('S4Me', config.get_localized_string(70630) + '\n' + fullfilename)
         return False
 
+    alfav = KodfavouritesData(item.lista)
+    # The name travels with the list: whoever downloads it only has the code
+    contenido = jsontools.dump({'user_favorites': alfav.user_favorites,
+                                'info_lista': {'created': alfav.info_lista.get('created', ''), 'updated': alfav.info_lista.get('updated', ''),
+                                               'name': get_name_from_filename(item.lista)}})
+
+    progreso = platformtools.dialog_progress_bg(config.get_localized_string(70643), config.get_localized_string(70644))
+    codigo = ''
     try:
-        progreso = platformtools.dialog_progress_bg(config.get_localized_string(70643), config.get_localized_string(70644))
-
-        # Access to the tinyupload home page to obtain necessary data
-        from core import httptools, scrapertools
-        data = httptools.downloadpage('http://s000.tinyupload.com/index.php').data
-        upload_url = scrapertools.find_single_match(data, 'form action="([^"]+)')
-        sessionid = scrapertools.find_single_match(upload_url, 'sid=(.+)')
-
         progreso.update(10, config.get_localized_string(70645) + '\n' + config.get_localized_string(70646))
+        respuesta = requests.post(DPASTE + 'api/v2/', data={'content': contenido.encode('utf-8') if PY3 else contenido, 'syntax': 'json', 'expiry_days': DPASTE_DAYS},
+                                  headers={'User-Agent': 'S4Me'}, timeout=30)
+        if respuesta.status_code == 201:
+            codigo = respuesta.text.strip().rstrip('/').split('/')[-1]
+        else:
+            logger.error('dpaste: %s %s' % (respuesta.status_code, respuesta.text[:200]))
+    except Exception as e:
+        logger.error('dpaste: %s' % e)
+    progreso.close()
 
-        # Sending the file to tinyupload using multipart / form-data
-        from future import standard_library
-        standard_library.install_aliases()
-        from lib import MultipartPostHandler
-        import urllib.request, urllib.error
-        opener = urllib.request.build_opener(MultipartPostHandler.MultipartPostHandler)
-        params = { 'MAX_FILE_SIZE' : '52428800', 'file_description' : '', 'sessionid' : sessionid, 'uploaded_file' : open(fullfilename, 'rb') }
-        handle = opener.open(upload_url, params)
-        data = handle.read()
-
-        progreso.close()
-
-        if not 'File was uploaded successfuly' in data:
-            logger.debug(data)
-            platformtools.dialog_ok('S4Me', config.get_localized_string(70647))
-            return False
-
-        codigo = scrapertools.find_single_match(data, 'href="index\.php\?file_id=([^"]+)')
-
-    except:
+    if not codigo:
         platformtools.dialog_ok('S4Me', config.get_localized_string(70647) + '\n' + item.lista)
         return False
 
     # Point code in log file and inside the list
     save_log_lista_shared(config.get_localized_string(70648) + ' ' + item.lista + ' ' + codigo + ' ' + config.get_localized_string(70649))
 
-    alfav = KodfavouritesData(item.lista)
-    alfav.info_lista['tinyupload_date'] = fechahora_actual()
-    alfav.info_lista['tinyupload_code'] = codigo
+    alfav.info_lista['dpaste_date'] = fechahora_actual()
+    alfav.info_lista['dpaste_code'] = codigo
     alfav.save()
 
     platformtools.dialog_ok('S4Me', config.get_localized_string(70650) + '\n' + codigo)
@@ -806,10 +817,10 @@ def acciones_nueva_lista(item):
         return crear_lista(item)
 
     elif ret == 1:
-        codigo = platformtools.dialog_input(default='', heading=config.get_localized_string(70609)) # 05370382084539519168
+        codigo = platformtools.dialog_input(default='', heading=config.get_localized_string(70609)) # 6V5V2J98M
         if codigo is None or codigo == '':
             return False
-        return descargar_lista(item, 'http://s000.tinyupload.com/?file_id=' + codigo)
+        return descargar_lista(item, DPASTE + codigo.strip())
 
     elif ret == 2:
         url = platformtools.dialog_input(default='https://', heading=config.get_localized_string(70610))
@@ -848,18 +859,11 @@ def crear_lista(item):
 
 def descargar_lista(item, url):
     logger.debug()
-    from core import httptools, scrapertools
+    from core import httptools
 
-    if 'tinyupload.com/' in url:
-        try:
-            from urllib.parse import urlparse
-            data = httptools.downloadpage(url).data
-            logger.debug(data)
-            down_url, url_name = scrapertools.find_single_match(data, ' href="(download\.php[^"]*)"><b>([^<]*)')
-            url_json = '{uri.scheme}://{uri.netloc}/'.format(uri=urlparse(url)) + down_url
-        except:
-            platformtools.dialog_ok('S4Me', config.get_localized_string(70655) + '\n' + url)
-            return False
+    if 'dpaste.com/' in url:
+        url_json = url if url.endswith('.txt') else url.rstrip('/') + '.txt'
+        url_name = url_json[url_json.rfind('/')+1:-4]
 
     elif 'zippyshare.com/' in url:
         from core import servertools
@@ -881,7 +885,11 @@ def descargar_lista(item, url):
 
 
     # Download json
-    data = httptools.downloadpage(url_json).data
+    respuesta = httptools.downloadpage(url_json)
+    if not respuesta.success: # ex: wrong or expired code
+        platformtools.dialog_ok('S4Me', config.get_localized_string(70655) + '\n' + url)
+        return False
+    data = respuesta.data
 
     # Verify ksonfavourites json format and add download info
     jsondata = jsontools.load(data)
@@ -892,25 +900,26 @@ def descargar_lista(item, url):
 
     jsondata['info_lista']['downloaded_date'] = fechahora_actual()
     jsondata['info_lista']['downloaded_from'] = url
-    data = jsontools.dump(jsondata)
 
     # Ask for name for downloaded list
-    nombre = get_name_from_filename(url_name)
+    nombre = jsondata['info_lista'].pop('name', '') or get_name_from_filename(url_name)
     titulo = platformtools.dialog_input(default=nombre, heading=config.get_localized_string(70657))
     if titulo is None or titulo == '':
         return False
     titulo = text_clean(titulo, blank_char='_')
+    data = jsontools.dump(jsondata)
 
     filename = get_filename_from_name(titulo)
     fullfilename = os.path.join(config.get_data_path(), filename)
 
     # If the new name already exists ask for confirmation to overwrite
     if os.path.exists(fullfilename):
-        if not platformtools.dialog_yesno('S4Me', config.get_localized_string(70613), config.get_localized_string(70658), filename):
+        if not platformtools.dialog_yesno('S4Me', config.get_localized_string(70613) + '\n' + filename + '\n' + config.get_localized_string(70658)):
             return False
 
     if not filetools.write(fullfilename, data):
         platformtools.dialog_ok('S4Me', config.get_localized_string(70659) + '\n' + filename)
+        return False
 
     platformtools.dialog_ok('S4Me', config.get_localized_string(70660) + '\n' + filename)
     platformtools.itemlist_refresh()

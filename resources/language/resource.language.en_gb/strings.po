@@ -5233,7 +5233,7 @@ msgid "Set as active list"
 msgstr ""
 
 msgctxt "#70605"
-msgid "Share on tinyupload"
+msgid "Share on dpaste"
 msgstr ""
 
 msgctxt "#70606"
@@ -5249,7 +5249,7 @@ msgid "Link lists"
 msgstr ""
 
 msgctxt "#70609"
-msgid "File_id of tinyupload link"
+msgid "dpaste code of the list"
 msgstr ""
 
 msgctxt "#70610"
@@ -5260,10 +5260,10 @@ msgctxt "#70611"
 msgid ""
 "-You can have different lists but just one of them is active. The active list is the same shown on “my links” and the same where the added links are stored."
 "[CR]- You can change an active list and moving from a list to another."
-"[CR]- It’s possible to share a list through tinyupload and send his code to your friends for downloading it ."
-"[CR]- You can download a list if you have a tinyupload code or an url with the code."
-"[CR]- If you want doing it manually, you can copy a list KODvorites-*.json that you added on the addon’s userdata folder; and you can upload these json on some server and send their url to your friends for sharing."
-"[CR]- The tinyupload.com service is used for sharing addon lists because it is free, private and quite fast. The files stay saved for 100 days they are not downloaded. They are private so you need a code for the access. The service has a limitation of 50MB but this is enough for the lists."
+"[CR]- It’s possible to share a list through dpaste and send its code to your friends for downloading it."
+"[CR]- You can download a list if you have a dpaste code or the direct link of the file."
+"[CR]- If you want doing it manually, you can copy a list addonfavorites-*.json that you find in the addon’s userdata folder; and you can upload these json on some server and send their url to your friends for sharing."
+"[CR]- The dpaste.com service is free and does not need an account. A shared list stays online for a year, then it has to be shared again. Anyone who has the code can read the list."
 msgstr ""
 
 
@@ -5376,7 +5376,7 @@ msgid "since"
 msgstr ""
 
 msgctxt "#70638"
-msgid "Shared in tinyupload at"
+msgid "Shared on dpaste at"
 msgstr ""
 
 msgctxt "#70639"
@@ -5400,7 +5400,7 @@ msgid "Share list"
 msgstr ""
 
 msgctxt "#70644"
-msgid "Connecting with tinyupload"
+msgid "Connecting with dpaste"
 msgstr ""
 
 msgctxt "#70645"
@@ -5408,11 +5408,11 @@ msgid "Uploading file"
 msgstr ""
 
 msgctxt "#70646"
-msgid "Wait a few seconds to finish uploading your list file to tinyupload"
+msgid "Wait a few seconds to finish uploading your list file to dpaste"
 msgstr ""
 
 msgctxt "#70647"
-msgid "Error, it was not possible to upload the file to tinyupload.com!"
+msgid "Error, it was not possible to upload the list to dpaste.com!"
 msgstr ""
 
 msgctxt "#70648"
@@ -5420,11 +5420,11 @@ msgid "Upload file"
 msgstr ""
 
 msgctxt "#70649"
-msgid "at tinyupload.com. The code to download it is:"
+msgid "at dpaste.com"
 msgstr ""
 
 msgctxt "#70650"
-msgid "List uploaded to tinyupload. If you want to share it with someone, pass it this code:"
+msgid "List uploaded to dpaste for a year. If you want to share it with someone, pass it this code:"
 msgstr ""
 
 msgctxt "#70651"
@@ -5432,7 +5432,7 @@ msgid "Create a new list"
 msgstr ""
 
 msgctxt "#70652"
-msgid "Download list using tinyupload code"
+msgid "Download list using dpaste code"
 msgstr ""
 
 msgctxt "#70653"

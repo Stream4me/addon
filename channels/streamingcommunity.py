@@ -148,13 +148,33 @@ def peliculas(item):
             itemlist.append(item.clone(action='peliculas',title=support.typo(support.config.get_localized_string(30992), 'color std bold'), thumbnail=support.thumb(), records=[], page=page + 1))
 
     # SVUOTA year per le serie TV: il release_date del sito non è un filtro affidabile per TMDB
+    # (serie omonime: l'anno serve solo a riconoscerle, vedi _serie_omonima)
     for x in itemlist:
         if getattr(x, 'contentType', None) == 'tvshow':
             x.infoLabels['year'] = ''
 
     support.tmdb.set_infoLabels_itemlist(itemlist, seekTmdb=True)
+    for x in itemlist:
+        if x.serie_omonima:
+            x.infoLabels['duration'] = ''  # la scheda letta per id ha anche la durata, le altre serie no
     support.check_trakt(itemlist)
     return itemlist
+
+
+def _serie_omonima(title, data):
+    # serie con lo stesso nome (One Piece anime e live action): id TMDB di quella con nome e anno identici a quelli del
+    # sito; se sono più di una decide la data completa. Si guardano i risultati della ricerca per nome che tmdb fa
+    # comunque (restano in cache), senza altre richieste. L'anno non si usa come filtro: per alcune serie il sito ha
+    # quello italiano (Supernatural 2007 invece di 2005). Restituisce '' se la ricerca normale va già bene
+    risultati = support.tmdb.Tmdb(searched_text=title, search_type='tv').results or []
+    nome = title.lower().strip()
+    trovate = [r for r in risultati if (r.get('first_air_date') or '')[:4] == data[:4]
+               and nome in [(r.get(k) or '').lower().strip() for k in ('name', 'original_name')]]
+    if len(trovate) > 1:
+        trovate = [r for r in trovate if r['first_air_date'] == data[:10]]
+    if len(trovate) != 1 or trovate[0]['id'] == risultati[0]['id']:
+        return ''
+    return str(trovate[0]['id'])
 
 
 def makeItem(n, it, item):
@@ -176,8 +196,13 @@ def makeItem(n, it, item):
             else:
                 # per serie TV il year del sito NON va usato come filtro TMDB
                 itm.infoLabels['year'] = ''
+                if config.get_setting('tmdb_active'):
+                    tmdb_id = _serie_omonima(title, str(year_str))
+                    if tmdb_id:
+                        itm.infoLabels['tmdb_id'] = tmdb_id
+                        itm.serie_omonima = True
         except:
-            pass
+            logger.error('streamingcommunity: anno non usato per %s' % title)
 
     if itm.contentType == 'movie':
         itm.fulltitle = itm.show = itm.contentTitle = title
