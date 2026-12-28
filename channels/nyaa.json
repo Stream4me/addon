@@ -1,0 +1,20 @@
+{
+    "id": "nyaa",
+    "name": "Nyaa",
+    "language": ["ita", "sub-ita", "multi"],
+    "active": true,
+    "thumbnail": "nyaa.png",
+    "banner": "nyaa.png",
+    "categories": ["anime", "torrent"],
+    "not_active": ["include_in_newest"],
+    "settings": [
+        {
+            "id": "soloIta",
+            "type": "bool",
+            "label": "Cerca solo contenuti in italiano",
+            "default": true,
+            "enabled": true,
+            "visible": true
+        }
+    ]
+}

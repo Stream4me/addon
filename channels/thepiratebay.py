@@ -23,6 +23,8 @@ host = 'https://apibay.org'
 FILM = ['201', '202', '207', '209', '210', '211']
 SERIE = ['205', '208', '212']
 ALTRI_VIDEO = ['299']
+# le categorie del sito per qualita: film, serie
+QUALITA = {'4k': (['211'], ['212']), 'hd': (['207'], ['208']), 'dvd': (['202'], [])}
 PER_PAGINA = 50
 
 # l'API da' solo l'hash: senza tracker il client torrent non trova da chi scaricare e il link magnet scade
@@ -40,13 +42,15 @@ _AUDIO_ITA = re.compile(r'audio[\s._:-]*ita', re.I)
 _ANNO = re.compile(r'(?<=.)[\s._(\[-]+((?:19|20)\d\d)(?![\dpix])(?!\W*remaster)', re.I)
 _TECNICI = re.compile(r'(?<=.)(?:[\s._(-]+(?:\d{3,4}[pi]|4k|(?:bd|br|dvd|web|hd|uhd|hdtv)-?(?:rip|mux|dl)|blu-?ray|remux|dvd\d?|webrip|web|hdtv|'
                       r'[xh][\s.]?26[45]|hevc|xvid|divx|ita|multi|sub)(?![a-z])|\s*\[)', re.I)
-_EPISODIO = [re.compile(r'(?<![a-z0-9])s(\d{1,3})(?:[\s._-]?ep?\.?\s?(\d{1,3})([\s._]*(?:-[\s._]*e?|e)\d{1,3}(?![\dpi]))?)?(?![a-z0-9])', re.I),
+_EPISODIO = [re.compile(r'(?<![a-z0-9])s(\d{1,3})(?:[\s._-]?ep?\.?\s?(\d{1,3})([\s._]*(?:-[\s._]*e?|e)\d{1,3}(?![\dpi]))?)?(?:v\d)?(?![a-z0-9])', re.I),
              re.compile(r'(?<![a-z0-9])(\d{1,2})x(?!26[45])(\d{2,3})(-\d{1,3}(?![\dpi]))?(?![a-z0-9])', re.I),
              re.compile(r'(?<![a-z0-9])(?:season|stagione)[\s._]*(\d{1,2})()()(?!\d)', re.I)]
 _STAGIONI = re.compile(r'[\s._]*-[\s._]*s?(\d{1,2})(?![\dpi])', re.I)
 _EPISODI = re.compile(r'(?<![a-z0-9])(?:ep|episodi|episodio|stagioni|seasons)[\s._]*\d', re.I)
 # [Gruppo] Titolo - 06 [1080p], [Gruppo] Titolo 1071 FHD: numerazione dei fansub
-_FANSUB = re.compile(r'^\s*\[[^\]]+\].*?\w[\s_]*([\s_]-[\s_]*\d{2,4}|[\s_](?!(?:19|20)\d\d)\d{3,4})(?:v\d)?(?=(?:[\s_]+f?hd)?[\s_]*(?:[\[(]|$))', re.I)
+_FANSUB = re.compile(r'^\s*\[[^\]]+\].*?[\w)!?][\s_]*([\s_]-[\s_]*\d{2,4}(?:\s*[~-]\s*\d{2,4})?|[\s_]\d{2,3}\s*[~-]\s*\d{2,4}|[\s_](?!(?:19|20)\d\d)\d{3,4})(?:v\d)?(?:[\s_]*\+[^\[(]*)?(?=(?:[\s_]+f?hd)?[\s_]*(?:[\[(]|$))', re.I)
+_EPISODIO_SOLO = re.compile(r'(?<![a-z0-9])ep(?:isodi[oi])?[\s._]*(\d{1,4}(?:\s*[~-]\s*\d{1,4})?)(?!\d)', re.I)
+_STAGIONE_INGLESE = re.compile(r'[\s._-]+(\d)(?:st|nd|rd|th)[\s._]season$', re.I)
 # siti che mettono il loro indirizzo davanti al nome
 _SITO = re.compile(r'^\s*(?:\[\s*)?www[.\s][\w-]+[.\s][a-z]{2,10}(?:\s*\])?[\s_]*-+[\s_]*(?=\S)', re.I)
 
@@ -61,8 +65,13 @@ _HDR = re.compile(r'(?<![a-z0-9])(?:hdr(?:10)?(?:\+|plus)?|dv|dolby[\s._]?vision
 
 @support.menu
 def mainlist(item):
-    film = ['', ('Aggiunti di recente', ['', 'peliculas', 'recenti'])]
-    tvshow = ['', ('Aggiunti di recente', ['', 'peliculas', 'recenti'])]
+    film = ['', ('Aggiunti di recente', ['', 'peliculas', 'recenti']),
+            ('4K', ['', 'peliculas', '4k']),
+            ('HD', ['', 'peliculas', 'hd']),
+            ('DVD', ['', 'peliculas', 'dvd'])]
+    tvshow = ['', ('Aggiunti di recente', ['', 'peliculas', 'recenti']),
+              ('4K', ['', 'peliculas', '4k']),
+              ('HD', ['', 'peliculas', 'hd'])]
     search = ''
     return locals()
 
@@ -84,6 +93,7 @@ def peliculas(item):
     solo_ita = config.get_setting('soloIta', channel=item.channel, default=True) and not item.tutte_le_lingue
     utente = item.args == 'search' and item.search.strip().lower().startswith('user:')
     categorie = FILM if item.contentType == 'movie' else SERIE if item.contentType == 'tvshow' else FILM + SERIE + ALTRI_VIDEO
+    if str(item.args) in QUALITA: categorie = QUALITA[item.args][0 if item.contentType == 'movie' else 1]
     pagine = False       # ricerca con le pagine dell'API
     locali = False       # pagine fatte qui
 
@@ -129,6 +139,11 @@ def peliculas(item):
 
     itemlist = [_elemento(item, torrent, lang) for torrent, lang in scelti]
     tmdb.set_infoLabels_itemlist(itemlist, seekTmdb=True)
+    # il codice IMDb del torrent a volte non c'e' su TMDB: si riprova con il titolo
+    senza = [it for it in itemlist if it.infoLabels.get('imdb_id') and not it.infoLabels.get('tmdb_id')]
+    for it in senza: del it.infoLabels['imdb_id']
+    if senza: tmdb.set_infoLabels_itemlist(senza, seekTmdb=True)
+
     for it in itemlist:
         # platformtools passa poster_path a Kodi come 'path': per episodi e stagioni sarebbe l'immagine al posto del torrent
         if it.infoLabels.get('poster_path'): del it.infoLabels['poster_path']
@@ -192,7 +207,7 @@ def _titolo(nome):
         m = trovati[0]
         tagli.append(m.start())
         stagione = int(m.group(1))
-        altre = _STAGIONI.match(nome, m.end()) if not m.group(2) else None
+        altre = _STAGIONI.match(nome, m.end()) if not m.group(2) and not fansub else None
         if m.group(3):
             # piu episodi insieme: vale come stagione
             numero = '%dx%02d-%s' % (stagione, int(m.group(2)), re.search(r'\d+$', m.group(3)).group(0).zfill(2))
@@ -205,6 +220,16 @@ def _titolo(nome):
             stagione = 0
         else:
             numero = config.get_localized_string(60027) % stagione
+
+    # numerazione senza stagione: One Piece - 1121. Con la stagione: Titolo S2 - 05
+    solo = fansub.group(1) if fansub else ''
+    if not solo and not numero and _EPISODIO_SOLO.search(nome): solo = _EPISODIO_SOLO.search(nome).group(1)
+    solo = re.sub(r'\s*[~-]\s*', '-', solo.strip(' -_'))
+    if solo and stagione and not episodio and '-' not in solo:
+        episodio = int(solo)
+        numero = '%dx%02d' % (stagione, episodio)
+    elif solo and not numero:
+        numero = solo
 
     anno = ''
     limite = min([t for t in tagli if t > 0] or [len(nome)])
@@ -227,7 +252,14 @@ def _titolo(nome):
         titolo = _CODA.sub('', titolo).strip(' -[(,')
     if titolo.count('(') != titolo.count(')'):
         titolo = titolo.strip('()') if titolo.count('(') < titolo.count(')') else titolo + ')'
-    return titolo or nome, anno, stagione, episodio, numero, bool(trovati or fansub or _EPISODI.search(nome))
+    if fansub: titolo = re.sub(r'\s*\(TV\)$', '', titolo)
+    inglese = _STAGIONE_INGLESE.search(titolo)
+    if inglese and not stagione:
+        titolo = titolo[:inglese.start()]
+        stagione = int(inglese.group(1))
+        episodio = int(solo) if solo.isdigit() else 0
+        numero = '%dx%s' % (stagione, solo) if solo else config.get_localized_string(60027) % stagione
+    return titolo or nome, anno, stagione, episodio, numero, bool(trovati or fansub or stagione or _EPISODI.search(nome))
 
 
 def _qualita(nome):
@@ -245,7 +277,6 @@ def _elemento(item, torrent, lang):
     qualita = _qualita(nome)
     seeds = int(torrent.get('seeders') or 0)
     size = _dimensione(int(torrent.get('size') or 0))
-    colore = 'limegreen' if seeds >= 100 else 'yellow' if seeds >= 50 else 'orange' if seeds >= 10 else 'red'
 
     # stesso formato di support.scrape con sceneTitle. Una raccolta senza stagione resta col nome intero: dice quali episodi ha
     if numero: title = titolo + ' - ' + numero
@@ -253,7 +284,7 @@ def _elemento(item, torrent, lang):
     else: title = titolo + (' (%s)' % anno if anno else '')
     title = support.typo(title, 'bold')
     # lo stato del torrent subito dopo il titolo, cosi il colore si vede senza scorrere la riga
-    title += ' [COLOR %s][%s SEEDS][/COLOR]' % (colore, seeds)
+    title += _seeds(seeds)
     if edizioni: title += support.typo(', '.join(edizioni), '_ [] color std')
     if lang: title += support.typo(lang, '_ [] color std')
     if qualita: title += support.typo(qualita, '_ [] color std')
@@ -283,6 +314,11 @@ def _elemento(item, torrent, lang):
         it.contentTitle = re.sub(r'(?<=\w)\s*\([^)]*\)$', '', titolo)
         if torrent.get('imdb'): it.infoLabels['imdb_id'] = torrent['imdb']
     return it
+
+
+def _seeds(seeds):
+    colore = 'limegreen' if seeds >= 100 else 'yellow' if seeds >= 50 else 'orange' if seeds >= 10 else 'red'
+    return ' [COLOR %s][%s SEEDS][/COLOR]' % (colore, seeds)
 
 
 def _dimensione(size):

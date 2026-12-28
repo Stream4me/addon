@@ -28,15 +28,23 @@ host = 'https://bitsearch.eu'
 # categorie dell'API. I torrent nuovi restano per settimane in "Altro - Video"
 ALTRO, FILM, SERIE, ANIME = 1, 2, 3, 4
 ALTRO_VIDEO = 2
+# qualita dei film: sottocategoria dell'API e parola da cercare quando si vogliono tutte le lingue (l'API ne vuole almeno una)
+QUALITA = {'4k': (2, '2160p'), 'bluray': (3, '1080p'), 'webdl': (4, '1080p'), 'dvd': (5, 'dvdrip'), 'remux': (9, 'remux')}
 PER_PAGINA = 50
 MASSIMO = 100
 
 _ADULTI = re.compile(r'(?<![a-z])(?:xxx|porn[oa]?|hentai|troi[ae]|cazz[oi]|scopa(?:ta|re|te)|milf|anal|blowjob|onlyfans|brazzers|creampie|gangbang|sborra(?:ta|te)?|pompin[oi]|puttan[ae]|culo|figa|jav|uncensored)(?![a-z])', re.I)
+_NON_4K = re.compile(r'(?!.*(?:2160|4k|uhd)).*(?:1080|720)[pi]', re.I)
 
 
 @support.menu
 def mainlist(item):
-    film = ['', ('Aggiunti di recente', ['', 'peliculas', 'recenti'])]
+    film = ['', ('Aggiunti di recente', ['', 'peliculas', 'recenti']),
+            ('4K', ['', 'peliculas', '4k']),
+            ('BluRay', ['', 'peliculas', 'bluray']),
+            ('WEB-DL', ['', 'peliculas', 'webdl']),
+            ('DVD', ['', 'peliculas', 'dvd']),
+            ('Remux', ['', 'peliculas', 'remux'])]
     tvshow = ['', ('Aggiunti di recente', ['', 'peliculas', 'recenti'])]
     search = ''
     return locals()
@@ -58,6 +66,8 @@ def peliculas(item):
     page = item.page or 1
     solo_ita = config.get_setting('soloIta', channel=item.channel, default=True) and not item.tutte_le_lingue
 
+    qualita = QUALITA.get(str(item.args))
+
     if item.args == 'search':
         # senza apostrofi: nei nomi dei torrent di solito non ci sono (L.istituto)
         testo = item.search.replace("'", ' ')
@@ -68,6 +78,10 @@ def peliculas(item):
             torrents += _cerca(testo + ' italian', 1, MASSIMO)[0] or []
     elif item.args == 'recenti':
         torrents, altri = _cerca('ita' if solo_ita else '1080p', page, MASSIMO, sort='date')
+    elif qualita:
+        torrents, altri = _cerca('ita' if solo_ita else qualita[1], page, PER_PAGINA, category=FILM, subcategory=qualita[0])
+        # il sito mette nel 4K anche qualche 1080p
+        if item.args == '4k' and torrents: torrents = [t for t in torrents if not _NON_4K.match(t['name'])]
     else:
         torrents, altri = _cerca('ita' if solo_ita else '1080p', page, PER_PAGINA, category=FILM if item.contentType == 'movie' else SERIE)
 
@@ -127,10 +141,11 @@ def _video(torrent):
     return bool(dati[1] or dati[5] or thepiratebay._qualita(torrent['name']))
 
 
-def _cerca(testo, page, limit, sort='seeders', category=None):
+def _cerca(testo, page, limit, sort='seeders', category=None, subcategory=None):
     # restituisce i torrent (None se l'API non risponde) e se c'e' un'altra pagina
     params = {'q': testo, 'sort': sort, 'order': 'desc', 'page': page, 'limit': limit}
     if category: params['category'] = category
+    if subcategory: params['subCategory'] = subcategory
     chiave = (config.get_setting('apiKey', channel='bitsearch', default='') or '').strip()
     headers = {'x-api-key': chiave} if chiave else {}
 

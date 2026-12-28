@@ -943,7 +943,10 @@ class Tmdb(object):
                     if len(results) > 1:
                         results.sort(key=lambda r: algorithims.trigram(text_simple, r.get('name', '') if r.get('media_type') == 'tv' else r.get('title', '')), reverse=True)
                 else:
-                    results.sort(key=lambda r: algorithims.trigram(text_simple, r.get('name', '') if self.search_type == 'tv' else r.get('title', '')), reverse=True)
+                    # conta anche il titolo originale: con The Odyssey il film giusto in italiano si chiama Odissea
+                    nome = 'name' if self.search_type == 'tv' else 'title'
+                    results.sort(key=lambda r: max(algorithims.trigram(text_simple, r.get(nome) or ''),
+                                                   algorithims.trigram(text_simple, r.get('original_' + nome) or '')), reverse=True)
 
             # Ritorna il numero di risultati di questa pagina
             self.results = results

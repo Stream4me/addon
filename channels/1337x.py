@@ -4,6 +4,8 @@
 # ------------------------------------------------------------
 
 import inspect
+import re
+from channels import thepiratebay
 from core import support
 from platformcode import logger, config
 
@@ -135,6 +137,13 @@ def peliculas(item):
         # Pattern robusto per serie TV - cerca direttamente img src poi h3 > a
         patron = r'<img src="(?P<thumb>[^"]+)"[^>]*>.*?<h3><a href="(?P<url>[^"]+)"[^>]*>(?P<title>[^<]+)</a></h3>'
 
+    def itemHook(it):
+        # i seed colorati subito dopo il titolo, come in The Pirate Bay
+        seed = re.search(r' \[COLOR \w+\]\[(\d+) SEEDS\]\[/COLOR\]', it.title)
+        if seed:
+            it.title = it.title.replace(seed.group(0), '').replace('[/B]', '[/B]' + thepiratebay._seeds(int(seed.group(1))), 1)
+        return it
+
     if (item.args == 'search' or item.contentType != 'movie') and not support.stackCheck(['get_channel_results']):
         patronNext = None
         def itemlistHook(itemlist):
@@ -203,7 +212,7 @@ def findvideos(item):
             if sizematch[1].lower() == 'gb':
                 sizenumber = sizenumber * 1024
 
-            itemlist.append(item.clone(title = '{} [{} SEEDS] [{}]'.format(title, seed, size), seed=int(seed), size=sizenumber, url=(url if url.startswith('http') else host + url), server='torrent', action='play'))
+            itemlist.append(item.clone(title = '{}{} [{}]'.format(title, thepiratebay._seeds(int(seed)), size), seed=int(seed), size=sizenumber, url=(url if url.startswith('http') else host + url), server='torrent', action='play'))
         itemlist.sort(key=lambda it: (it.seed, it.size), reverse=True)
 
     Videolibrary = True if 'movie' in item.args else False
