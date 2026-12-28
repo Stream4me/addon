@@ -9,10 +9,10 @@
     "not_active": ["include_in_newest"],
     "settings": [
         {
-            "id": "itaSearch",
+            "id": "soloIta",
             "type": "bool",
-            "label": "Cerca contenuti in italiano",
-            "default": false,
+            "label": "Cerca solo contenuti in italiano",
+            "default": true,
             "enabled": true,
             "visible": true
         }

@@ -240,6 +240,9 @@ def check_isp_block(domain, data, code):
         if not data or len(data) > 20000 or code not in (200, 403, 451, 302):
             return False
         low = data.lower() if isinstance(data, str) else data.decode('utf-8', 'ignore').lower()
+        # le risposte delle API non sono pagine: la trama di un film su TMDB puo contenere "bloccato dalla"
+        if low.lstrip()[:1] in ('{', '['):
+            return False
         if not any(m in low for m in _BLOCK_MARKERS):
             return False
         now = time.time()

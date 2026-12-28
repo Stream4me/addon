@@ -100,7 +100,7 @@ def az(item):
 def search(item, text):
     support.info('search', text)
     item.args = 'search'
-    if config.get_setting('itaSearch', channel=item.channel, default=False):
+    if config.get_setting('soloIta', channel=item.channel, default=True):
         text += ' ita'
     text = text.replace(' ', '+')
     item.url = '{}/search/{}/1/'.format(host, text)

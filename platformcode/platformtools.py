@@ -527,7 +527,7 @@ def getCurrentView(item=None, parent_item=None):
             or parent_item.action in ['now_on_tv', 'now_on_misc', 'now_on_misc_film', 'mostrar_perfil', 'live', 'replay', 'news']:
         return 'movie', 'movies'
 
-    elif (item.contentType in ['tvshow'] and parent_item.action in parent_actions) \
+    elif (item.contentType in ['tvshow', 'season'] and parent_item.action in parent_actions) \
             or (item.channel in ['videolibrary'] and parent_item.action in ['list_tvshows']):
         return 'tvshow', 'tvshows'
 
