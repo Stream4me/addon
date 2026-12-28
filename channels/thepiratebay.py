@@ -45,6 +45,10 @@ _EPISODIO = [re.compile(r'(?<![a-z0-9])s(\d{1,3})(?:[\s._-]?ep?\.?\s?(\d{1,3})([
              re.compile(r'(?<![a-z0-9])(?:season|stagione)[\s._]*(\d{1,2})()()(?!\d)', re.I)]
 _STAGIONI = re.compile(r'[\s._]*-[\s._]*s?(\d{1,2})(?![\dpi])', re.I)
 _EPISODI = re.compile(r'(?<![a-z0-9])(?:ep|episodi|episodio|stagioni|seasons)[\s._]*\d', re.I)
+# [Gruppo] Titolo - 06 [1080p], [Gruppo] Titolo 1071 FHD: numerazione dei fansub
+_FANSUB = re.compile(r'^\s*\[[^\]]+\].*?\w[\s_]*([\s_]-[\s_]*\d{2,4}|[\s_](?!(?:19|20)\d\d)\d{3,4})(?:v\d)?(?=(?:[\s_]+f?hd)?[\s_]*(?:[\[(]|$))', re.I)
+# siti che mettono il loro indirizzo davanti al nome
+_SITO = re.compile(r'^\s*(?:\[\s*)?www[.\s][\w-]+[.\s][a-z]{2,10}(?:\s*\])?[\s_]*-+[\s_]*(?=\S)', re.I)
 
 # parole che non fanno parte del titolo, quando restano in fondo (spesso le mettono prima dell'anno)
 _CODA = re.compile(r'[\s._(\[-]+(?:proper|repack|imax|hq|sd|limited|internal|3d|hdr(?:10)?|dual[\s._]audio|bd\d{0,2}|hd(?:rip|cam|ts)?|cam|ts|italian[oa]?|eng|english|completa?|complete)[\s)\]]*$', re.I)
@@ -177,8 +181,10 @@ def _lingua(nome):
 
 def _titolo(nome):
     # titolo, anno, stagione ed episodio dal nome del torrent. guessit su 100 nomi e' troppo lento per i dispositivi piccoli
+    fansub = _FANSUB.match(re.sub(r'\.(?:avi|mkv|mp4|iso|ts)$', '', nome, flags=re.I))
     nome = re.sub(r'^\s*\[[^\]]*\]\s*(?=\S)', '', re.sub(r'\.(?:avi|mkv|mp4|iso|ts)$', '', nome, flags=re.I))
     tagli = [m.start() for m in (_TECNICI.search(nome), _EPISODI.search(nome)) if m]
+    if fansub: tagli.append(nome.find(fansub.group(1)))
     stagione = episodio = 0
     numero = ''         # come si mostra: 1x02, 1x02-05, Stagione 1, Stagione 1-3
     trovati = sorted((m for m in (p.search(nome) for p in _EPISODIO) if m), key=lambda m: m.start())
@@ -221,7 +227,7 @@ def _titolo(nome):
         titolo = _CODA.sub('', titolo).strip(' -[(,')
     if titolo.count('(') != titolo.count(')'):
         titolo = titolo.strip('()') if titolo.count('(') < titolo.count(')') else titolo + ')'
-    return titolo or nome, anno, stagione, episodio, numero, bool(trovati or _EPISODI.search(nome))
+    return titolo or nome, anno, stagione, episodio, numero, bool(trovati or fansub or _EPISODI.search(nome))
 
 
 def _qualita(nome):
@@ -233,7 +239,7 @@ def _qualita(nome):
 
 
 def _elemento(item, torrent, lang):
-    nome = support.cleantitle(torrent['name'])
+    nome = _SITO.sub('', support.cleantitle(torrent['name']))
     titolo, anno, stagione, episodio, numero, serie = _titolo(nome)
     titolo, edizioni = support.sceneTitleEdition(titolo, {'title': titolo})
     qualita = _qualita(nome)

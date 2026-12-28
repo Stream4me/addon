@@ -1,0 +1,28 @@
+{
+    "id": "bitsearch",
+    "name": "Bitsearch",
+    "language": ["ita", "sub-ita", "eng", "multi"],
+    "active": true,
+    "thumbnail": "bitsearch.png",
+    "banner": "bitsearch.png",
+    "categories": ["movie", "tvshow", "torrent", "anime"],
+    "not_active": ["include_in_newest"],
+    "settings": [
+        {
+            "id": "soloIta",
+            "type": "bool",
+            "label": "Cerca solo contenuti in italiano",
+            "default": true,
+            "enabled": true,
+            "visible": true
+        },
+        {
+            "id": "apiKey",
+            "type": "text",
+            "label": "Chiave API personale (facoltativa)",
+            "default": "",
+            "enabled": true,
+            "visible": true
+        }
+    ]
+}
