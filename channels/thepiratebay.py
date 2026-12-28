@@ -25,6 +25,11 @@ SERIE = ['205', '208', '212']
 ALTRI_VIDEO = ['299']
 PER_PAGINA = 50
 
+# l'API da' solo l'hash: senza tracker il client torrent non trova da chi scaricare e il link magnet scade
+TRACKER = ['udp://tracker.opentrackr.org:1337/announce', 'udp://open.demonii.com:1337/announce', 'udp://open.stealth.si:80/announce',
+           'udp://tracker.torrent.eu.org:451/announce', 'udp://exodus.desync.com:6969/announce', 'udp://tracker.qu.ax:6969/announce',
+           'udp://explodie.org:6969/announce', 'udp://tracker.dler.org:6969/announce']
+
 # "ita" vale ovunque nel nome, "italian" solo dopo l'inizio dei dati tecnici: The Italian Job non e' in italiano
 _ITA = re.compile(r'(?<![a-z])ita(?![a-z])', re.I)
 _ITALIAN = re.compile(r'(?<![a-z])italian[oa]?(?![a-z)])', re.I)
@@ -249,7 +254,7 @@ def _elemento(item, torrent, lang):
     title += support.typo(size, '_ [] color std')
 
     it = item.clone(title=title,
-                    url='magnet:?xt=urn:btih:%s&%s' % (torrent['info_hash'], support.urlencode({'dn': torrent['name']})),
+                    url='magnet:?xt=urn:btih:%s&%s' % (torrent['info_hash'], support.urlencode([('dn', torrent['name'])] + [('tr', t) for t in TRACKER])),
                     action='findvideos',
                     fulltitle=titolo,
                     show=titolo,
