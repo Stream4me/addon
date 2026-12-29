@@ -15,6 +15,5 @@
     "not_active": [
         "include_in_newest"
     ],
-    "settings": [],
-    "tiny": true
+    "settings": []
 }

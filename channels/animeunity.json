@@ -6,7 +6,6 @@
   "thumbnail": "animeunity.png",
   "banner": "animeunity.png",
   "categories": ["anime", "movie"],
-  "tiny": true,
   "settings": [
     {
       "id": "order",

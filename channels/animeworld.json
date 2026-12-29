@@ -6,7 +6,6 @@
     "thumbnail": "animeworld.png",
     "banner": "animeworld.png",
     "categories": ["anime", "vos", "movie"],
-    "tiny": true,
     "settings": [
         {
             "id": "lang",

@@ -6553,10 +6553,6 @@ msgctxt "#90043"
 msgid "Aggiornati %d domini dei canali"
 msgstr "Aggiornati %d domini dei canali"
 
-msgctxt "#70991"
-msgid "Modalita' Tiny: mostra solo i canali essenziali"
-msgstr ""
-
 msgctxt "#90044"
 msgid "Sito bloccato dal provider. Prova a cambiare i DNS del dispositivo o del router, oppure usa una VPN"
 msgstr "Sito bloccato dal provider. Prova a cambiare i DNS del dispositivo o del router, oppure usa una VPN"

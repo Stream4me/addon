@@ -6,7 +6,6 @@
   "thumbnail": "streamingcommunity.png",
   "banner": "streamingcommunity.png",
   "categories": ["movie","tvshow","vos"],
-  "settings": [],
-  "tiny": true
+  "settings": []
 
 }

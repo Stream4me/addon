@@ -6552,10 +6552,6 @@ msgctxt "#90043"
 msgid "Updated %d channel domains"
 msgstr "Updated %d channel domains"
 
-msgctxt "#70991"
-msgid "Tiny mode: show only essential channels"
-msgstr ""
-
 msgctxt "#90044"
 msgid "Site blocked by your provider. Try changing the DNS of the device or router, or use a VPN"
 msgstr "Site blocked by your provider. Try changing the DNS of the device or router, or use a VPN"

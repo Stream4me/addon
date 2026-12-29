@@ -6,7 +6,6 @@
 	"thumbnail": "cb01.png",
 	"banner": "cb01.png",
 	"categories": ["tvshow", "movie", "vos", "documentary"],
-	"settings": [],
-        "tiny": true
+	"settings": []
 
 }

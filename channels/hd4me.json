@@ -7,7 +7,6 @@
     "banner": "hd4me.png",
     "categories": ["movie", "vos"],
     "not_active": ["include_in_newest"],
-    "settings": [],
-    "tiny": true
+    "settings": []
 
 }
