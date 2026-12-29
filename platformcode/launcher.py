@@ -223,9 +223,9 @@ def run(item=None):
             except Exception as e:
                 platformtools.dialog_notification("FlareSolverr", "Errore: " + str(e), time=4000, sound=False)
 
-        # "Segna come visto / non visto" per i video senza TMDB (RaiPlay, Mediaset...)
-        elif item.action == "local_watched":
-            platformtools.set_local_watched(item, str(item.local_watched) == '1')
+        # "Visto e ripresa S4Me" del menu contestuale: segna visto o non visto, azzera il punto di ripresa
+        elif item.action == "menu_visione":
+            platformtools.menu_visione(item)
 
         # S4Me Assistant: scarica e installa l'APK
         elif item.action == "s4me_download_apk":

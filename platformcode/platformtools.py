@@ -873,11 +873,10 @@ def set_context_commands(item, item_url, parent_item, **kwargs):
             context_commands.append(('Opzioni Trakt S4Me', "RunPlugin(%s?%s&%s)" % (sys.argv[0], item_url, 'channel=trakt_tools&action=opzioni_trakt')))
         if item.contentType in ['movie', 'episode'] and config.get_setting('autoplay'):
             context_commands.append((config.get_localized_string(70192), "RunPlugin(%s?%s&%s)" % (sys.argv[0], item_url, 'disableAutoplay=true')))
-        # spunte salvate su questo dispositivo (tabella resume_local): i comandi di Kodi non le cambiano
-        if (not item.folder or item.infoLabels.get('mediatype') == 'movie') and chiavi_visto(item):
-            visto = is_watched_local(item)
-            context_commands.append(('Segna come non visto' if visto else 'Segna come visto',
-                                     "RunPlugin(%s?%s&%s)" % (sys.argv[0], item_url, 'action=local_watched&local_watched=%d' % (0 if visto else 1))))
+        # spunte e punti di ripresa salvati da S4Me: i comandi di Kodi non li cambiano. Una voce sola, con il nome S4Me,
+        # per non confonderla con "Segna come gia visto" e "Reimposta posizione di ripresa" di Kodi
+        if (not item.folder or item.infoLabels.get('mediatype') == 'movie') and (chiavi_visto(item) or ripresa_azzerabile(item)):
+            context_commands.append(('Visto e ripresa S4Me', "RunPlugin(%s?%s&%s)" % (sys.argv[0], item_url, 'action=menu_visione')))
         if item.nextPage:
             context_commands.append((config.get_localized_string(70511), "RunPlugin(%s?%s&%s)" % (sys.argv[0], item_url, 'action=gotopage&real_action='+item.action)))
     if config.dev_mode():
@@ -1935,8 +1934,47 @@ def is_watched_local(item):
     return any(get_local_resume(key).get('watched') for key in chiavi_visto(item))
 
 
+def ripresa_azzerabile(item):
+    # c'e' un punto di ripresa salvato da S4Me (icona da finire). Se la ripresa arriva da Trakt il punto non e' qui
+    from core import trakt_tools
+    if not resume_status_icons() or trakt_tools._resume_on() or item.trakt_pausa:
+        return False
+    try:
+        return punto_film(item) > 30
+    except (TypeError, ValueError):
+        return False
+
+
+def menu_visione(item):
+    # voce "Visto e ripresa S4Me" del menu contestuale
+    voci = []
+    chiavi, ripresa = chiavi_visto(item), ripresa_azzerabile(item)
+    visto = is_watched_local(item)
+    if chiavi and not visto:
+        voci.append(('Segna come visto', lambda: set_local_watched(item, True)))
+    if chiavi and (visto or ripresa):
+        # come in Kodi, segnare non visto toglie anche il punto di ripresa
+        voci.append(('Segna come non visto' + (' (azzera la ripresa)' if ripresa else ''), lambda: set_local_watched(item, False)))
+    if ripresa and (visto or not chiavi):
+        # solo dove "non visto" non basta: titolo gia visto che si sta riguardando, videoteca
+        voci.append(('Azzera punto di ripresa', lambda: azzera_ripresa(item)))
+    if not voci:
+        return
+    scelta = dialog_select('Visto e ripresa S4Me', [v[0] for v in voci])
+    if scelta >= 0:
+        voci[scelta][1]()
+
+
+def azzera_ripresa(item):
+    set_played_time(item.clone(played_time=0, total_time=0, playcount=0))
+    if item.strm_path:
+        from platformcode import xbmc_videolibrary
+        xbmc_videolibrary.ripresa_su_kodi(item, 0, 1)        # posizione 0: toglie il punto anche nella libreria di Kodi
+    itemlist_refresh()
+
+
 def set_local_watched(item, watched):
-    # voce "Segna come visto / non visto" del menu contestuale, per le spunte salvate su questo dispositivo
+    # scelta "Segna come visto / non visto" di menu_visione, per le spunte salvate su questo dispositivo
     chiavi = chiavi_visto(item)
     if not chiavi:
         return
@@ -1946,6 +1984,8 @@ def set_local_watched(item, watched):
             # niente punto di ripresa, come a fine visione
             set_played_time(item.clone(played_time=0, playcount=1))
         else:
+            if ripresa_azzerabile(item):
+                set_played_time(item.clone(played_time=0, total_time=0, playcount=0))
             for key in chiavi:
                 entry = get_local_resume(key)
                 if entry.pop('watched', None):
