@@ -8,8 +8,14 @@ import re
 import sys
 import time
 
+if sys.version_info[0] >= 3:
+    from concurrent import futures
+else:
+    from concurrent_py2 import futures
+
 from channels import thepiratebay
 from core import httptools, scrapertools, support, tmdb
+from lib.fuzzy_match import algorithims
 from platformcode import config, logger, platformtools
 
 host = 'https://nyaa.si'
@@ -26,6 +32,12 @@ _ITA_MAIUSCOLO = re.compile(r'(?<![A-Za-z])ITA(?![A-Za-z])')
 _ITA_SICURO = re.compile(r'(?<![a-z])italian[oa]?(?![a-z])|sub[a-z]*[\s._-]*ita(?![a-z])|(?<![a-z])(?:eng|jap|jpn|jp|spa|fra|ger)[\s._/+-]+ita(?![a-z])|(?<![a-z])ita[\s._/+-]+(?:eng|jap|jpn|jp|sub|ac3|aac|flac)|\[[^\]]*(?<![a-z])ita(?![a-z])[^\]]*\]|\([^)]*(?<![a-z])ita(?![a-z])[^)]*\)', re.I)
 # ...ni Kawaii Ko ga Ita node: tra due parole minuscole e' giapponese
 _ITA_GIAPPONESE = re.compile(r'(?<=[a-z] )(?<!ub )(?<!ubs )[Ii]ta(?=\s+(?!eng|jap|jpn|sub|by|e\b|ac3|aac|multi)[a-z])')
+
+_FILM = re.compile(r'(?<![a-z])(?:movie|film)(?![a-z])', re.I)
+# [Gruppo] Titolo - Movie [1080p]
+_SOLO_FILM = re.compile(r'\s-\s(?:the\s)?movie\s*(?=[\[(]|$)', re.I)
+# solo i titoli di animazione: la categoria del sito e' Anime
+ANIMAZIONE = {'genre_ids': '16'}
 
 _RIGA = re.compile(r'<tr class="\w+">(.*?)</tr>', re.S)
 _NOME = re.compile(r'<a href="/view/\d+" title="([^"]+)"')
@@ -85,6 +97,7 @@ def peliculas(item):
             continue
         it = thepiratebay._elemento(item, torrent, lang)
         it.url = magnet
+        it.peso = torrent['size']
         itemlist.append(it)
 
     _tmdb(itemlist)
@@ -119,7 +132,7 @@ def _torrents(data):
             continue
         nome = scrapertools.decodeHtmlentities(nome.group(1))
         # con l'anno e senza episodi di solito e' un film
-        film = thepiratebay._ANNO.search(nome) and not thepiratebay._titolo(nome)[5]
+        film = (thepiratebay._ANNO.search(nome) or _SOLO_FILM.search(nome)) and not thepiratebay._titolo(nome)[5]
         yield {'name': nome,
                'info_hash': magnet.group(2).lower(),
                'seeders': seeds.group(2) if seeds else 0,
@@ -135,7 +148,46 @@ def _lingua(nome):
     return thepiratebay._lingua(nome)
 
 
+def _somiglianza(tipo, titolo, anno=''):
+    # quanto il titolo e' uguale a quello dell'anime trovato su TMDB, da 0 a 1
+    trovato = tmdb.Tmdb(searched_text=titolo, search_type=tipo, filtro=ANIMAZIONE, year=anno).result
+    data = trovato.get('first_air_date') or trovato.get('release_date') or ''
+    if 16 not in (trovato.get('genre_ids') or []) or (anno and data[:4] != anno):
+        return 0
+    nome = 'name' if tipo == 'tv' else 'title'
+    return max(algorithims.trigram(titolo.lower(), (trovato.get(k) or '').lower()) for k in (nome, 'original_' + nome))
+
+
+def _film_o_serie(it):
+    # Frieren (2023), Dandadan (2024): con il solo anno puo essere anche una serie, vale il titolo piu simile
+    film, serie = [_somiglianza(tipo, it.contentTitle, str(it.infoLabels['year'])) for tipo in ('movie', 'tv')]
+    if serie > film or (serie and serie == film and it.peso > 20 * 1024 ** 3):
+        it.contentType = 'tvshow'
+        it.contentSerieName = it.fulltitle
+    elif not film and _somiglianza('movie', it.contentTitle) > 0.8:
+        # su TMDB il film ha un altro anno
+        it.infoLabels['year'] = ''
+
+
+def _altro_nome(it):
+    # [Gruppo] Titolo - S01 (1080p) | altro titolo | ...
+    for nome in it.nome_torrent.split('|')[1:3]:
+        nome = re.sub(r'\s*[\[(].*', '', nome).strip()
+        if len(nome) < 4 or thepiratebay._EPISODI.search(nome): continue
+        for tipo in ('movie', 'tv') if it.contentType == 'movie' else ('tv',):
+            if _somiglianza(tipo, nome) > 0.8:
+                prova = it.clone(fulltitle=nome)
+                if tipo == 'movie': prova.contentTitle = nome
+                else: prova.contentSerieName = nome
+                if tipo == 'tv' and it.contentType == 'movie': prova.contentType = 'tvshow'
+                return it, prova
+
+
 def _tmdb(itemlist):
+    for it in itemlist: it.infoLabels['filtro'] = ANIMAZIONE
+    dubbi = [it for it in itemlist if it.contentType == 'movie' and it.infoLabels.get('year') and not _FILM.search(it.nome_torrent)]
+    with futures.ThreadPoolExecutor(max_workers=5) as executor:
+        list(executor.map(_film_o_serie, dubbi))
     tmdb.set_infoLabels_itemlist(itemlist, seekTmdb=True)
     # dal nome non si capisce sempre se e' un film o una serie: chi non si trova si cerca nell'altro modo
     altri = [it for it in itemlist if not it.infoLabels.get('tmdb_id') and it.contentType in ['movie', 'tvshow']]
@@ -154,10 +206,23 @@ def _tmdb(itemlist):
             it.contentType = tipo
             if tipo == 'movie': it.contentTitle = titolo
             else: it.contentSerieName = serie
+    thepiratebay._riprova(itemlist)
+
+    senza = [it for it in itemlist if not it.infoLabels.get('tmdb_id') and '|' in it.nome_torrent]
+    if senza:
+        with futures.ThreadPoolExecutor(max_workers=5) as executor:
+            prove = [p for p in executor.map(_altro_nome, senza) if p]
+        if prove: tmdb.set_infoLabels_itemlist([p[1] for p in prove], seekTmdb=True)
+        for it, prova in prove:
+            if prova.infoLabels.get('tmdb_id'):
+                it.contentType = prova.contentType
+                it.infoLabels = prova.infoLabels
+                it.thumbnail = prova.thumbnail
+                it.fanart = prova.fanart
 
     for it in itemlist:
-        # platformtools passa poster_path a Kodi come 'path': per episodi e stagioni sarebbe l'immagine al posto del torrent
-        if it.infoLabels.get('poster_path'): del it.infoLabels['poster_path']
+        thepiratebay._locandina(it)
+        if 'filtro' in it.infoLabels: del it.infoLabels['filtro']
         # il nome completo del torrent resta leggibile nella trama
         it.plot = it.nome_torrent + ('\n\n' + it.plot if it.plot else '')
 

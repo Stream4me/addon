@@ -504,7 +504,8 @@ def getCurrentView(item=None, parent_item=None):
         # logger.debug('ESCO')
         return None, None
 
-    parent_actions = ['peliculas', 'novedades', 'search', 'get_from_temp', 'newest', 'discover_list', 'new_search', 'channel_search']
+    parent_actions = ['peliculas', 'novedades', 'search', 'get_from_temp', 'newest', 'discover_list', 'new_search', 'channel_search',
+                      'peliculas_genere']
 
     addons = 'addons' if config.get_setting('touch_view') else ''
 
@@ -1632,7 +1633,7 @@ def set_player(item, xlistitem, mediaurl, view, strm):
         prevent_busy()
         if player_mode in [0,1]:
             if player_mode in [1]:
-                xlistitem.setProperty('StartOffset','{}'.format(resume_playback(get_played_time(item))))
+                xlistitem.setProperty('StartOffset','{}'.format(ripresa(item)))
 
             logger.info('Player Mode:',['Direct', 'Bookmark'][player_mode])
             # Add the listitem to a playlist
@@ -1743,6 +1744,22 @@ def play_torrent(item, xlistitem, mediaurl):
                 xbmc.sleep(3000)
             xbmc.executebuiltin("PlayMedia(" + torrent_options[selection][1] % mediaurl + ")")
 
+
+
+# risposta gia data a Kodi aprendo il video dalla sua libreria: secondi da cui partire, None se non ha chiesto niente
+ripresa_scelta = None
+
+
+def ripresa(item):
+    # per la videoteca Kodi chiede da solo se riprendere: non si chiede due volte
+    global ripresa_scelta
+    scelta, ripresa_scelta = ripresa_scelta, None
+    played_time = get_played_time(item)
+    if scelta is None:
+        return resume_playback(played_time)
+    if not scelta:
+        return 0
+    return played_time if played_time and played_time > 30 else scelta
 
 
 def resume_playback(played_time):

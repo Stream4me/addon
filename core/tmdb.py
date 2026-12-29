@@ -295,7 +295,8 @@ def set_infoLabels_item(item, seekTmdb=True, search_language=def_lang):
 
     if seekTmdb:
         def search(otmdb_global, search_type):
-            if item.infoLabels.get('season'):
+            # stagione 0: gli speciali
+            if item.infoLabels.get('season') or (item.infoLabels.get('season') == 0 and item.infoLabels['episode']):
                 try:
                     seasonNumber = int(item.infoLabels['season'])
                 except ValueError:
@@ -311,7 +312,12 @@ def set_infoLabels_item(item, seekTmdb=True, search_language=def_lang):
                     else:
                         otmdb_global = Tmdb(searched_text=scrapertools.unescape(item.infoLabels['tvshowtitle']),
                                             search_type=search_type, search_language=search_language,
-                                            year=item.infoLabels['year'])
+                                            filtro=item.infoLabels.get('filtro', {}), year=item.infoLabels['year'])
+                        # l'anno puo essere quello della stagione: si riprova senza, come per i film
+                        if not otmdb_global.get_id() and item.infoLabels['year']:
+                            otmdb_global = Tmdb(searched_text=scrapertools.unescape(item.infoLabels['tvshowtitle']),
+                                                search_type=search_type, search_language=search_language,
+                                                filtro=item.infoLabels.get('filtro', {}))
                     read_data(otmdb_global)
 
                 if item.infoLabels['episode']:

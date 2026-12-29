@@ -62,8 +62,8 @@ _AES_BACKEND = None
 
 
 class _ProgressWithPct(object):
-    """DialogProgressBG che mostra 'Titolo [xx%]' nell'heading,
-    aggiornato a ogni update(pct)."""
+    """DialogProgressBG col titolo nell'heading e i dati del download sotto.
+    La percentuale la scrive gia Kodi accanto all'heading."""
 
     def __init__(self):
         try:
@@ -79,7 +79,7 @@ class _ProgressWithPct(object):
         try:
             if title:
                 self._heading = str(title)
-            self._d.create('HLS download', self._heading)
+            self._d.create(self._heading, msg)
         except Exception:
             pass
 
@@ -88,8 +88,7 @@ class _ProgressWithPct(object):
             return
         try:
             p = max(0, min(100, int(pct)))
-            self._d.update(p, '%s [%d%%]' % (self._heading, p),
-                           msg if msg else '')
+            self._d.update(p, self._heading, msg)
         except Exception:
             pass
 
@@ -100,6 +99,28 @@ class _ProgressWithPct(object):
             self._d.close()
         except Exception:
             pass
+
+
+def _unita(byte):
+    for nome in ('B', 'KB', 'MB'):
+        if byte < 1024:
+            return byte, nome
+        byte /= 1024.0
+    return byte, 'GB'
+
+
+def _dettagli(scritti, fatti, bytes_done, secondi, workers):
+    """Stessa riga di core/downloader: scaricati, totale, velocita', connessioni, tempo.
+    Il totale di un HLS non si conosce prima: si ricava dai pezzi gia' scritti."""
+    try:
+        from platformcode import config
+        totale = scritti / fatti
+        velocita = bytes_done / secondi
+        resta = time.strftime('%H:%M:%S', time.gmtime((totale - scritti) / velocita))
+        riga = config.get_localized_string(59983) % (_unita(scritti) + _unita(totale) + _unita(velocita) + (workers, workers))
+        return riga + ' ' + config.get_localized_string(60202) % resta
+    except Exception:
+        return ''
 
 
 def _progress():
@@ -731,7 +752,7 @@ def download_hls_python(m3u8_url, dest_ts, headers=None, ua=None, workers=WORKER
                     f.flush()
                     _save_sidecar()
                 pct = (resume_from + ok) / float(len(segs))
-                prog.update(int(pct * 100))     # [COSMETIC] -> "[xx%]" nell'heading
+                prog.update(int(pct * 100), _dettagli(scritti[0], pct, bytes_done, time.time() - t0, workers))
                 if pct >= next_ms:
                     dt = time.time() - t0
                     if dt > 0:

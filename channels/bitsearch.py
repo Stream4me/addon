@@ -20,7 +20,7 @@ else:
     from concurrent_py2 import futures
 
 from channels import thepiratebay
-from core import httptools, jsontools, support, tmdb
+from core import httptools, jsontools, support
 from platformcode import config, logger, platformtools
 
 host = 'https://bitsearch.eu'
@@ -109,10 +109,9 @@ def peliculas(item):
     if item.contentType in ['movie', 'tvshow']:
         itemlist = [it for it in itemlist if (it.contentType == 'movie') == (item.contentType == 'movie')]
 
-    tmdb.set_infoLabels_itemlist(itemlist, seekTmdb=True)
+    thepiratebay._tmdb(itemlist)
     for it in itemlist:
-        # platformtools passa poster_path a Kodi come 'path': per episodi e stagioni sarebbe l'immagine al posto del torrent
-        if it.infoLabels.get('poster_path'): del it.infoLabels['poster_path']
+        thepiratebay._locandina(it)
         # il nome completo del torrent resta leggibile nella trama
         it.plot = it.nome_torrent + ('\n\n' + it.plot if it.plot else '')
 

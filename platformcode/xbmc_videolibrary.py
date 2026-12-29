@@ -1192,6 +1192,16 @@ def stato_kodi(item):
         return None
 
 
+def ripresa_chiesta(stato):
+    # con un punto di ripresa Kodi chiede "Riprendi" o "Riproduci dall'inizio" prima di avviare S4Me, e passa la risposta
+    # come quarto argomento. Ritorna i secondi scelti (0 dall'inizio), None se Kodi non ha chiesto
+    punto = float(((stato[2].get('resume') or {}).get('position') if stato else 0) or 0)
+    if not punto or len(sys.argv) < 4 or not sys.argv[3].startswith('resume:'):
+        return None
+    logger.info('Ripresa scelta in Kodi: %s, punto %d' % (sys.argv[3], punto))
+    return punto if sys.argv[3] == 'resume:true' else 0
+
+
 def rimetti_stato_kodi(stato):
     # Kodi apre il video finto dal punto di ripresa: e' piu corto, lo crede finito, segna visto l'episodio e toglie il
     # punto. Appena lo ha fatto si rimette com'era (il punto nuovo lo scrive ripresa_su_kodi allo stop)
