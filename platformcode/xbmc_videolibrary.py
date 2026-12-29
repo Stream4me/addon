@@ -20,6 +20,9 @@ from core import scrapertools
 from xml.dom import minidom
 
 
+SALVA_PUNTO = 30        # secondi tra un salvataggio e l'altro del punto di ripresa durante la visione
+
+
 def mark_auto_as_watched(item):
     # Allo stop Kodi interroga ancora l'indirizzo del video: con i proxy locali di S4Me (vidxgo, vixsrc), che girano in
     # questo interprete Python, una chiamata al player fatta in quel momento resta ferma e tiene occupato l'interprete,
@@ -87,6 +90,7 @@ def mark_auto_as_watched(item):
         mark_hits = 0
         mark_from = 0
         last_read = None
+        ultimo_punto = time.time()      # ultimo salvataggio del punto durante la visione
         from platformcode import skip_intro
         salto = skip_intro.crea(item) if partito else None
 
@@ -139,6 +143,10 @@ def mark_auto_as_watched(item):
                 mark_from = mark_from or now
             else:
                 mark_hits = mark_from = 0
+            # il punto si salva anche durante la visione: se Kodi si chiude di colpo l'avviso di stop non arriva
+            if steady and not marked and not mark_hits and actual_time > 30 and now - ultimo_punto >= SALVA_PUNTO:
+                ultimo_punto = now
+                platformtools.set_played_time(item.clone(played_time=actual_time, total_time=total_time))
             if mark_hits > 2 and now - mark_from >= 1 and not marked:
                 logger.info("Marked as Watched: posizione %d secondi su %d, soglia %d%%" % (actual_time, total_time, round(percentage * 100)))
                 item.playcount = 1

@@ -37,6 +37,54 @@ def search(item, texto):
         return []
 
 
+def newest(categoria):
+    logger.debug(categoria)
+    if categoria != 'peliculas':
+        return []
+    try:
+        return peliculas(support.Item(contentType='movie', url=host + '/film/'))
+    except Exception:
+        logger.error("newest failed: " + traceback.format_exc())
+        return []
+
+
+def _id_imdb(data):
+    # l'elenco del sito ha anche l'id IMDb di ogni titolo: con quello la scheda TMDB e' quella giusta pure per i
+    # titoli con lo stesso nome e lo stesso anno (Bordertown 2016: una serie crime e una animata)
+    testo = ''
+    for m in re.finditer(r'self\.__next_f\.push\(\[1,"(.*?)"\]\)', data or '', re.S):
+        try:
+            testo += json.loads('"' + m.group(1) + '"')
+        except Exception:
+            continue
+    ids = dict(re.findall(r'"id":(\d+),"legacyId":[^{}]*?"imdbId":"(tt\d+)"', testo))
+
+    def itemHook(it):
+        m = re.search(r'/(\d+)-[^/]*$', it.url)
+        if m and ids.get(m.group(1)):
+            it.infoLabels['imdb_id'] = ids[m.group(1)]
+        return it
+    return itemHook
+
+
+def _tipi(data):
+    # nell'indirizzo le serie hanno 'serie-tv', i film il genere
+    generi = set(re.findall(r'href="/([^"/]+)/[^"]+-streaming\.html"', data or ''))
+    return {'tvshow': ['serie-tv'], 'movie': [g.lower() for g in generi if g != 'serie-tv']}
+
+
+def _riprova(itemlist):
+    # se TMDB non conosce l'id IMDb si cerca con il titolo, come prima
+    if support.stackCheck(['add_tvshow', 'get_newest']):
+        return itemlist
+    senza = [it for it in itemlist if it.infoLabels.get('imdb_id') and not it.infoLabels.get('tmdb_id')]
+    for it in senza:
+        del it.infoLabels['imdb_id']
+    if senza:
+        support.tmdb.set_infoLabels_itemlist(senza, seekTmdb=True)
+    return itemlist
+
+
 def genres(item):
     logger.debug("genres called with item.url: %s", item.url)
     itemlist = []
@@ -110,7 +158,9 @@ def peliculas(item):
 
     action = 'findvideos'
     typeActionDict = {'episodios': ['serie-tv']}
-    typeContentDict = {'tvshow': ['serie-tv']}
+    typeContentDict = _tipi(data)
+    itemHook = _id_imdb(data)
+    fullItemlistHook = _riprova
     pagination = 12
     debug = False
 
@@ -167,11 +217,16 @@ def peliculas_genere(item):
     actLike = 'peliculas'
     action = 'findvideos'
     typeActionDict = {'episodios': ['serie-tv']}
-    typeContentDict = {'tvshow': ['serie-tv']}
+    typeContentDict = _tipi(data)
+    itemHook = _id_imdb(data)
+    fullItemlistHook = _riprova
 
     PAGE_SIZE = 12
 
     def itemlistHook(itemlist):
+        # il sito ignora il tipo chiesto nella ricerca e manda sempre film e serie insieme
+        if item.args == 'search' and item.contentType in ['movie', 'tvshow']:
+            itemlist = [it for it in itemlist if it.contentType == item.contentType]
         pag = int(getattr(item, 'page', 0) or 1)
         start = (pag - 1) * PAGE_SIZE
         paged = itemlist[start:start + PAGE_SIZE]
@@ -313,6 +368,19 @@ def episodios(item):
     return locals()
 
 
+def _con_vixsrc(item, it, stagione='', episodio=''):
+    # secondo server come negli altri canali: vidxgo a volte non ha il video o ne ha uno sbagliato
+    links = [it]
+    tmdb_id = item.infoLabels.get('tmdb_id')
+    if tmdb_id:
+        if stagione and episodio:
+            url = 'https://vixsrc.to/tv/%s/%s/%s' % (tmdb_id, stagione, episodio)
+        else:
+            url = 'https://vixsrc.to/movie/%s' % tmdb_id
+        links.append(it.clone(url=url, server='vixsrc', title='[COLOR lime]vixsrc[/COLOR]'))
+    return support.server(item, itemlist=links)
+
+
 def findvideos(item):
     logger.info("=== findvideos: " + item.url)
 
@@ -331,7 +399,7 @@ def findvideos(item):
         it.title = '[COLOR lime]vidxgo[/COLOR]'
         it.contentTitle = getattr(item, 'contentTitle', '') or \
                           getattr(item, 'fulltitle', '') or item.title
-        return support.server(item, itemlist=[it])
+        return _con_vixsrc(item, it, s, e)
 
     page = ''
     for attempt in (1, 2, 3):
@@ -375,4 +443,4 @@ def findvideos(item):
     it = item.clone(action='play', url=embed_url, server='vidxgo')
     it.title = '[COLOR lime]vidxgo[/COLOR]'
     it.contentTitle = getattr(item, 'contentTitle', '') or getattr(item, 'fulltitle', '') or item.title
-    return support.server(item, itemlist=[it])
+    return _con_vixsrc(item, it)

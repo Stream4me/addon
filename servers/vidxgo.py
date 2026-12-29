@@ -796,7 +796,14 @@ def _scegli_server(pagina, percorso):
     return bool(raggiunto)
 
 
+# serie con i video di un'altra su vidxgo: si scartano, cosi' si passa all'altro server.
+# 3323254: Bordertown animata (2016), al suo posto c'e' la serie finlandese con lo stesso nome
+VIDEO_SBAGLIATI = ['3323254']
+
+
 def test_video_exists(page_url):
+    if urllib.parse.urlparse(page_url).path.strip('/').split('/')[0] in VIDEO_SBAGLIATI:
+        return False, 'Contenuto non disponibile su vidxgo'
     try:
         if urllib.parse.urlparse(page_url).path.strip('/'):
             url, _, codice = _leggi_embed(page_url, controllo=True)

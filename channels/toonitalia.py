@@ -60,8 +60,10 @@ def peliculas(item):
     return locals()
 
 def check(item):
+    tipo = item.contentType
     itemlist = episodios(item)
     if not itemlist:
+        item.contentType = tipo     # episodios lo cambia in serie: senza episodi e' un film (Dumbo)
         itemlist = findvideos(item)
     return itemlist
 
