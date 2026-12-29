@@ -17,6 +17,27 @@ addonid = addon.getAddonInfo('id')
 
 LIST_SITE = ['https://www.ansa.it/', 'https://www.google.com']
 LST_SITE_CHCK_DNS = ['https://cb01official.uno/']
+TIMEOUT = 3
+
+
+def network_stuck():
+    """True se la rete non risponde affatto: ogni richiesta durerebbe minuti e Kodi, in chiusura, la aspetterebbe.
+    Si prova per indirizzo, perche la ricerca di un nome non si puo interrompere. Senza rete l'errore e immediato: False."""
+    for ip in ('1.1.1.1', '8.8.8.8'):
+        try:
+            socket.create_connection((ip, 443), 2).close()
+            return False
+        except socket.timeout:
+            if closing():
+                break
+        except Exception:
+            return False
+    logger.info('la rete non risponde')
+    return True
+
+
+def closing():
+    return xbmc.Monitor().abortRequested()
 
 
 def is_valid_dns(value):
@@ -101,9 +122,11 @@ class Kdicc():
             lst_urls = self.lst_urls
 
         for sito in lst_urls:
+            if closing():
+                break
             rslt = {}
             try:
-                r = requests.head(sito, allow_redirects = True)
+                r = requests.head(sito, allow_redirects = True, timeout = TIMEOUT)
                 if r.url.endswith('/'):
                     r.url = r.url[:-1]
                 if str(sito) != str(r.url):
@@ -118,7 +141,7 @@ class Kdicc():
                 rslt['history'] = r.history
                 logger.info("Risultato nel try: %s" %  (r,))
 
-            except requests.exceptions.ConnectionError as conn_errr:
+            except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as conn_errr:
                 if '[Errno 111]' in str(conn_errr) or 'Errno 10060' in str(conn_errr) \
                      or 'Errno 10061' in str(conn_errr) \
                      or '[Errno 110]' in str(conn_errr) \
@@ -182,6 +205,10 @@ class Kdicc():
 def test_conn(is_exit, check_dns, view_msg,
               lst_urls, lst_site_check_dns, in_addon):
 
+    # prima di tutto: anche chiedere i DNS a Kodi gli fa controllare internet, e in chiusura lo aspetta
+    if network_stuck():
+        return
+
     ktest = Kdicc(is_exit, check_dns, view_msg, lst_urls, lst_site_check_dns, in_addon)
 
     if not ktest.check_Ip():
@@ -190,14 +217,17 @@ def test_conn(is_exit, check_dns, view_msg,
         if ktest.is_exit == True:
             exit()
 
-    if not ktest.check_Adsl():
+    adsl = ktest.check_Adsl()
+    if closing():
+        return
+    if not adsl:
         if view_msg == True:
             ktest.view_Advise(config.get_localized_string(70721))
         if ktest.is_exit == True:
             exit()
 
     if check_dns == True:
-        if not ktest.check_Dns():
+        if not ktest.check_Dns() and not closing():
             if view_msg == True:
                 ktest.view_Advise(config.get_localized_string(70722))
 

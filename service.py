@@ -299,6 +299,9 @@ def updaterCheck():
 def get_ua_list():
     # https://github.com/alfa-addon/addon/blob/master/plugin.video.alfa/platformcode/updater.py#L273
     logger.info()
+    from platformcode.checkhost import network_stuck
+    if network_stuck():
+        return
     url = "https://chromiumdash.appspot.com/fetch_releases?channel=Stable&platform=Windows&num=6&offset=0"
 
     try:
@@ -508,8 +511,9 @@ class AddonMonitor(xbmc.Monitor):
         schedule.every(6).hours.do(run_threaded, s4me_assistant.cleanup_expired_cookies, ()).tag('cookies')
 
     def scheduleUA(self):
-        get_ua_list()
-        schedule.every(1).day.do(get_ua_list)
+        # a parte: se la rete non risponde il servizio non deve restare fermo ad aspettare
+        run_threaded(get_ua_list, ())
+        schedule.every(1).day.do(run_threaded, get_ua_list, ())
 
     def scheduleVideolibrary(self):
         self.update_setting = config.get_setting("update", "videolibrary")
