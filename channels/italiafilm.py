@@ -49,7 +49,7 @@ def peliculas(item):
 
     tmdb.set_infoLabels_itemlist(itemlist, seekTmdb=True)
     if item.args == 'search':
-        next = support.match(data, patron=['<a name="nextlink".*list_submit\((\d+)\);.*(?:&rarr|→)']).matches
+        next = support.match(data, patron=[r'<a name="nextlink".*list_submit\((\d+)\);.*(?:&rarr|→)']).matches
     else:
         next = support.match(data, patron=['<a href="([^"]+)">(?:&rarr|→)']).matches
 

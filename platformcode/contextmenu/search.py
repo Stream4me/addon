@@ -31,7 +31,7 @@ def check_condition():
     if not item_is_coming_from_addon:
         videolibpath = config.get_setting("videolibrarypath")
         if filePath.startswith(videolibpath):
-            pattern = re.compile("\[.*\][\\\/]?$")
+            pattern = re.compile("\\[.*\\][\\\\/]?$")
             item_is_coming_from_addon = pattern.search(filePath)
 
     if item_is_coming_from_addon:

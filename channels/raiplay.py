@@ -347,10 +347,10 @@ def addinfo(items, item):
         details = info.get('details',{})
         for detail in details:
             if detail['key'] == 'season':
-                s = scrapertools.find_single_match(detail['value'], '(\d+)')
+                s = scrapertools.find_single_match(detail['value'], r'(\d+)')
                 if s: season = int(s)
             if detail['key'] == 'episode':
-                e = scrapertools.find_single_match(detail['value'], '(\d+)')
+                e = scrapertools.find_single_match(detail['value'], r'(\d+)')
                 if e: episode = int(e)
 
         images = info.get('images', {})

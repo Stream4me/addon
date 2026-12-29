@@ -53,7 +53,7 @@ def get_video_url(page_url, premium=False, user="", password="", video_password=
     data = httptools.downloadpage(page_url).data
     # ~ logger.debug(data)
 
-    js_wise = scrapertools.find_single_match(data, "<script type=[\"']text/javascript[\"']>\s*;?(eval.*?)</script>")
+    js_wise = scrapertools.find_single_match(data, "<script type=[\"']text/javascript[\"']>\\s*;?(eval.*?)</script>")
     data = jswise(js_wise).replace("\\", "")
     # ~ logger.debug(data)
 
@@ -62,7 +62,7 @@ def get_video_url(page_url, premium=False, user="", password="", video_password=
     # ~ logger.debug(data_ip)
     json_data_ip = jsontools.load(data_ip)
 
-    url = scrapertools.find_single_match(data, 'self\.location\.replace\("([^)]+)\)')
+    url = scrapertools.find_single_match(data, r'self\.location\.replace\("([^)]+)\)')
     url = url.replace('"+rand+"', alea)
     url = url.replace('"+data.ip+"', json_data_ip['ip'])
     url = url.replace('"+need_captcha+"', '0') #json_data_ip['need_captcha'])
@@ -73,20 +73,20 @@ def get_video_url(page_url, premium=False, user="", password="", video_password=
     data = httptools.downloadpage('http://hqq.watch'+url, headers=headers).data
     # ~ logger.debug(data)
     
-    codigo_js = scrapertools.find_multiple_matches(data, '<script>document.write\(unescape\("([^"]+)')
+    codigo_js = scrapertools.find_multiple_matches(data, r'<script>document.write\(unescape\("([^"]+)')
     # ~ logger.debug(codigo_js)
     
     js_aux = urllib.unquote(codigo_js[0])
     at = scrapertools.find_single_match(js_aux, 'var at = "([^"]+)')
 
     js_aux = urllib.unquote(codigo_js[1])
-    var_link_1 = scrapertools.find_single_match(js_aux, '&link_1=\\"\+encodeURIComponent\(([^)]+)')
-    var_server_2 = scrapertools.find_single_match(js_aux, '&server_2=\\"\+encodeURIComponent\(([^)]+)')
-    vid = scrapertools.find_single_match(js_aux, '&vid=\\"\+encodeURIComponent\(\\"([^"]+)')
+    var_link_1 = scrapertools.find_single_match(js_aux, '&link_1=\\"\\+encodeURIComponent\\(([^)]+)')
+    var_server_2 = scrapertools.find_single_match(js_aux, '&server_2=\\"\\+encodeURIComponent\\(([^)]+)')
+    vid = scrapertools.find_single_match(js_aux, '&vid=\\"\\+encodeURIComponent\\(\\"([^"]+)')
     ext = '.mp4.m3u8'
     # ~ logger.debug('%s %s %s %s' % (at, var_link_1, var_server_2, vid))
 
-    js_wise = scrapertools.find_single_match(data, "<script type=[\"']text/javascript[\"']>\s*;?(eval.*?)</script>")
+    js_wise = scrapertools.find_single_match(data, "<script type=[\"']text/javascript[\"']>\\s*;?(eval.*?)</script>")
     data = jswise(js_wise).replace("\\", "")
     # ~ logger.debug(data)
 
@@ -148,7 +148,7 @@ def jswise(wise):
         return "".join(v7)
     ## loop2unobfuscated
     while True:
-        wise = re.search("var\s.+?\('([^']+)','([^']+)','([^']+)','([^']+)'\)", wise, re.DOTALL)
+        wise = re.search(r"var\s.+?\('([^']+)','([^']+)','([^']+)','([^']+)'\)", wise, re.DOTALL)
         if not wise: break
         ret = wise = js_wise(wise.groups())
     return ret

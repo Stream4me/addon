@@ -35,7 +35,7 @@ def get_video_url(page_url, premium=False, user="", password="", video_password=
 
     decoder = scrapertools.find_single_match(decoded_tabler, r'var res = ([a-z]{12})\.replace\("([^"]+)[^\.]+\.replace\("([^"]+)')
 
-    params_from_page = scrapertools.find_single_match(htmldata, '<script\s+?type=[\'|"].*?[\'|"]>\s?var.*?\}\((.*?)\)\)<\/script>')
+    params_from_page = scrapertools.find_single_match(htmldata, '<script\\s+?type=[\'|"].*?[\'|"]>\\s?var.*?\\}\\((.*?)\\)\\)<\\/script>')
 
     params_from_page_decoder = params_from_page.split(',')
 

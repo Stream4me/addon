@@ -890,7 +890,7 @@ def episodio_ya_descargado(show_title, episode_title):
 
     for fichero in ficheros:
         # logger.info("fichero="+fichero)
-        if fichero.lower().startswith(show_title.lower()) and scrapertools.find_single_match(fichero, "(\d+x\d+)") == episode_title:
+        if fichero.lower().startswith(show_title.lower()) and scrapertools.find_single_match(fichero, r"(\d+x\d+)") == episode_title:
             logger.info("found!")
             return True
 

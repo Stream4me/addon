@@ -34,15 +34,15 @@ def get_video_url(page_url, premium=False, user="", password="", video_password=
     logger.debug("nowvideo data page_url2 ='%s'" % data)
 
     headers.append(['Referer', page_url])
-    post_data = scrapertools.find_single_match(data,"</div>\s*<script>(eval.function.p,a,c,k,e,.*?)\s*</script>")
+    post_data = scrapertools.find_single_match(data,r"</div>\s*<script>(eval.function.p,a,c,k,e,.*?)\s*</script>")
     if post_data != "":
         from lib import jsunpack
         data = jsunpack.unpack(post_data)
 
-    block = scrapertools.find_single_match(data, 'sources:\s*\[[^\]]+\]')
+    block = scrapertools.find_single_match(data, r'sources:\s*\[[^\]]+\]')
     if block: data = block
 
-    media_urls = scrapertools.find_multiple_matches(data, '(http.*?\.mp4)')
+    media_urls = scrapertools.find_multiple_matches(data, r'(http.*?\.mp4)')
     _headers = urllib.urlencode(dict(headers))
 
     for media_url in media_urls:

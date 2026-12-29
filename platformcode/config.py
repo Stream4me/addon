@@ -85,7 +85,7 @@ def get_platform(full_version=False):
                '19': 'ViewModes6.db', '20': 'ViewModes6.db', '21': 'ViewModes6.db'}
 
     num_version = xbmc.getInfoLabel('System.BuildVersion')
-    num_version = re.match("\d+\.\d+", num_version).group(0)
+    num_version = re.match(r"\d+\.\d+", num_version).group(0)
     ret['name_version'] = codename.get(num_version.split('.')[0], num_version)
     ret['video_db'] = video_db.get(num_version.split('.')[0], "")
     ret['view_db'] = view_db.get(num_version.split('.')[0], "")
@@ -311,7 +311,7 @@ def get_setting(name, channel="", server="", default=None):
 
 
 def set_setting(name, value, channel="", server=""):
-    """
+    r"""
     Sets the configuration value of the indicated parameter.
 
     Set 'value' as the value of the parameter 'name' in the global configuration or in the own configuration of the channel 'channel'.

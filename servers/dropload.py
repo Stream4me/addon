@@ -23,7 +23,7 @@ def get_video_url(page_url, premium=False, user="", password="", video_password=
 
     global data
 
-    data_pack = scrapertools.find_single_match(data, "</div>\n\s*<script[^>]+>(eval.function.p,a,c,k,e,.*?)\s*</script>")
+    data_pack = scrapertools.find_single_match(data, "</div>\n\\s*<script[^>]+>(eval.function.p,a,c,k,e,.*?)\\s*</script>")
     if data_pack != "":
         data = jsunpack.unpack(data_pack)
         data = re.sub(r'\b([a-zA-Z]+):("[^"]+"[,\n}])', r'"\1":\2', data)

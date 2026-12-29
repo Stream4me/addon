@@ -35,7 +35,7 @@ def get_video_url(page_url, premium=False, user="", password="", video_password=
     if r:
         sUnpacked = jsunpack.unpack(r[0])
         sUnpacked = sUnpacked.replace("\\'", "")
-        r = re.findall('file,(.+?)\)\;s1', sUnpacked)
+        r = re.findall(r'file,(.+?)\)\;s1', sUnpacked)
         if not r:
             r = re.findall('"src"value="(.+?)"/><embed', sUnpacked)
 

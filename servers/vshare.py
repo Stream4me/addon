@@ -28,7 +28,7 @@ def get_video_url(page_url, premium=False, user="", password="", video_password=
     try:
         jsUnpack = jsunpack.unpack(data)
         logger.debug(jsUnpack)
-        fields = re.search("\[([^\]]+).*?parseInt\(value\)-(\d+)", jsUnpack)
+        fields = re.search(r"\[([^\]]+).*?parseInt\(value\)-(\d+)", jsUnpack)
         if fields:
             logger.debug("Values: " + fields.group(1))
             logger.debug("Substract: " + fields.group(2))
@@ -36,7 +36,7 @@ def get_video_url(page_url, premium=False, user="", password="", video_password=
             arrayResult = [chr(int(value) - substract) for value in fields.group(1).split(",")]
             strResult = "".join(arrayResult)
             logger.debug(strResult)
-            videoSources = re.findall("<source[\s]+src=[\"'](?P<url>[^\"']+)[^>]+label=[\"'](?P<label>[^\"']+)", strResult)
+            videoSources = re.findall("<source[\\s]+src=[\"'](?P<url>[^\"']+)[^>]+label=[\"'](?P<label>[^\"']+)", strResult)
             for url, label in videoSources:
                 url += "|Referer=%s" %page_url
                 video_urls.append([label, url])

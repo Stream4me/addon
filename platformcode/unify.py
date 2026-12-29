@@ -658,7 +658,7 @@ def check_rating(rating):
             if rating is None:
                 # logger.debug("error converting str, rating is not a float")
                 # we get the numerical values
-                new_rating = scrapertools.find_single_match(rating, "(\d+)[,|:](\d+)")
+                new_rating = scrapertools.find_single_match(rating, r"(\d+)[,|:](\d+)")
                 if len(new_rating) > 0:
                     rating = convert_float("%s.%s" % (new_rating[0], new_rating[1]))
 

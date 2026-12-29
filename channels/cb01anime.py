@@ -120,10 +120,10 @@ def episodios(item):
                                 s += 1
                                 e = ep - 1
                             title = str(season) + 'x' + str(ep-e).zfill(2) + ' - ' + title
-                        data += title + '|' + match + '\|'
+                        data += title + '|' + match + r'\|'
                     else:
                         title += ' #movie'
-                        data += title + '|' + match + '\|'
+                        data += title + '|' + match + r'\|'
     def itemHook(item):
         if '#movie' in item.title:
             item.contentType='movie'

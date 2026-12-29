@@ -18,7 +18,7 @@ def test_video_exists(page_url):
     global data
     page = httptools.downloadpage(page_url, headers=headers)
     if 'embed_ak.php' in page_url or '/embed-' in page.url:
-        code = scrapertools.find_single_match(page.url, '/embed-([0-9a-z]+)\.html')
+        code = scrapertools.find_single_match(page.url, r'/embed-([0-9a-z]+)\.html')
         if not code:
             code = scrapertools.find_single_match(page.data, r"""input\D*id=(?:'|")[^'"]+(?:'|").*?value='([a-z0-9]+)""")
         if code:
@@ -50,9 +50,9 @@ def get_video_url(page_url, premium=False, user="", password="", video_password=
     # if captcha:
     #     data = httptools.downloadpage(page_url, post={'g-recaptcha-response': captcha}).data
     vres = scrapertools.find_multiple_matches(data, 'nowrap[^>]+>([^,]+)')
-    if not vres: vres = scrapertools.find_multiple_matches(data, '<td>(\d+x\d+)')
+    if not vres: vres = scrapertools.find_multiple_matches(data, r'<td>(\d+x\d+)')
 
-    data_pack = scrapertools.find_single_match(data, "</div>\n\s*<script[^>]+>(eval.function.p,a,c,k,e,.*?)\s*</script>")
+    data_pack = scrapertools.find_single_match(data, "</div>\n\\s*<script[^>]+>(eval.function.p,a,c,k,e,.*?)\\s*</script>")
     if data_pack != "":
         from lib import jsunpack
         data = jsunpack.unpack(data_pack)

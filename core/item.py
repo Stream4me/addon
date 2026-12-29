@@ -394,7 +394,7 @@ class Item(object):
         """
         Create a JSON from the item, to save favorite files, download list, etc....
         If a path is specified, it saves it in the specified path, if not, it returns the string json
-        Applications: item.tojson(path="path\archivo\json.json")
+        Applications: item.tojson(path="path\archivo\\json.json")
                       file.write(item.tojson())
 
         @param path: path
@@ -411,7 +411,7 @@ class Item(object):
         """
         Generate an item from a JSON file
         If a path is specified, it directly reads the file, if not, it reads the passed text string.
-        Applications: item = Item().fromjson(path="path\archivo\json.json")
+        Applications: item = Item().fromjson(path="path\archivo\\json.json")
                       item = Item().fromjson("Cadena de texto json")
 
         @param json_item: item

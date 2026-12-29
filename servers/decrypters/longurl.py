@@ -48,7 +48,7 @@ def get_long_urls(data):
                 "http://api.longurl.org/v2/expand?url=" + urllib.quote_plus(short_url)).data
             logger.debug(longurl_data)
             try:
-                long_url = scrapertools.scrapertools.find_single_match(longurl_data, '<long-url><!\[CDATA\[(.*?)\]\]></long-url>')
+                long_url = scrapertools.scrapertools.find_single_match(longurl_data, r'<long-url><!\[CDATA\[(.*?)\]\]></long-url>')
             except:
                 long_url = ""
             if (long_url != ""): data = data.replace(short_url, long_url)

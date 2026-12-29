@@ -548,7 +548,7 @@ def get_server_setting(name, server, default=None):
 
         Returns the value of the parameter 'name' in the own configuration of the server 'server'.
 
-        Look in the path \addon_data\plugin.video.addon\settings_servers for the file server_data.json and read
+        Look in the path \addon_data\\plugin.video.addon\\settings_servers for the file server_data.json and read
         the value of the parameter 'name'. If it is not there, the default of
         the server.json file in the servers folder is returned. If the parameter 'name' also does not exist in the
         server.json file the default parameter is returned. Reading never writes the file: only set_server_setting does.

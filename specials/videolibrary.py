@@ -366,7 +366,7 @@ def findvideos(item):
 
     # Fix in case item.streampath is a full path
     import re
-    paths = re.split('\\\|/', item.strm_path)
+    paths = re.split('\\\\|/', item.strm_path)
     strm_path = filetools.join(paths[-2],paths[-1])
     if item.contentType == 'movie':
         strm_path = filetools.join(videolibrarytools.MOVIES_PATH, strm_path)

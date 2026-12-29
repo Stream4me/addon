@@ -83,7 +83,7 @@ def check_cookie(domain, cname):
     #cargamos las cookies
     cookies = config.get_cookie_data()
     #buscamos el valor de la cookie "cname" del dominio "domain"
-    cookie_value = scrapertools.find_single_match(cookies, domain + ".*?" + cname + "\s+([A-Za-z0-9\+\=\%\_]+)")
+    cookie_value = scrapertools.find_single_match(cookies, domain + ".*?" + cname + r"\s+([A-Za-z0-9\+\=\%\_]+)")
     if cookie_value:
         if len(cookie_value) > 6:
             return True

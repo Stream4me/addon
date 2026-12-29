@@ -34,7 +34,7 @@ def test_video_exists(page_url):
     
     data = httptools.downloadpage(page_url, headers=GLOBAL_HEADER).data
     if "Este es un clip de muestra" in data:
-        disp = scrapertools.find_single_match(data, '<a href="/freetrial".*?</span>.*?<span>\s*(.*?)</span>')
+        disp = scrapertools.find_single_match(data, r'<a href="/freetrial".*?</span>.*?<span>\s*(.*?)</span>')
         disp = disp.strip()
         if disp:
             disp = "Disponible gratuitamente: %s" % disp
@@ -49,7 +49,7 @@ def get_video_url(page_url, premium=False, user="", password="", video_password=
     if "crunchyroll.com" in page_url:
         media_id = page_url.rsplit("-", 1)[1]
     else:
-        media_id = scrapertools.find_single_match(page_url, 'media_id=(\d+)')
+        media_id = scrapertools.find_single_match(page_url, r'media_id=(\d+)')
     url = "https://www.crunchyroll.com/xml/?req=RpcApiVideoPlayer_GetStandardConfig&media_id=%s" \
           "&video_format=0&video_quality=0&auto_play=0&aff=af-12299-plwa" % media_id
     post = "current_page=%s" % page_url
@@ -72,17 +72,17 @@ def get_video_url(page_url, premium=False, user="", password="", video_password=
     quality = scrapertools.find_single_match(data, '<height>(.*?)</height>')
     try:
         #idiomas = ['Español \(España\)', 'Español\]', 'English', 'Italiano', 'Français', 'Português', 'Deutsch']
-        idiomas = ['Deutsch', 'Português', 'Français', 'Italiano', 'English', 'Español\]', 'Español \(España\)']
+        idiomas = ['Deutsch', 'Português', 'Français', 'Italiano', 'English', r'Español\]', r'Español \(España\)']
         index_sub = int(config.get_setting("crunchyrollsub", "crunchyroll"))
         idioma_sub = idiomas[index_sub]
 
-        link_sub = scrapertools.find_single_match(data, "link='([^']+)' title='\[%s" % idioma_sub)
+        link_sub = scrapertools.find_single_match(data, r"link='([^']+)' title='\[%s" % idioma_sub)
         if not link_sub and index_sub == 6:
-            link_sub = scrapertools.find_single_match(data, "link='([^']+)' title='\[Español\]")
+            link_sub = scrapertools.find_single_match(data, r"link='([^']+)' title='\[Español\]")
         elif not link_sub and index_sub == 5:
-            link_sub = scrapertools.find_single_match(data, "link='([^']+)' title='\[Español \(España\)")
+            link_sub = scrapertools.find_single_match(data, r"link='([^']+)' title='\[Español \(España\)")
         if not link_sub:
-            link_sub = scrapertools.find_single_match(data, "link='([^']+)' title='\[English")
+            link_sub = scrapertools.find_single_match(data, r"link='([^']+)' title='\[English")
         data_sub = httptools.downloadpage(link_sub.replace("&amp;", "&"), headers=GLOBAL_HEADER).data
         id_sub = scrapertools.find_single_match(data_sub, "subtitle id='([^']+)'")
         iv = scrapertools.find_single_match(data_sub, '<iv>(.*?)</iv>')
@@ -104,8 +104,8 @@ def login(page_url):
     password = config.get_setting("password", server="crunchyroll")
     data = httptools.downloadpage(login_page, headers=GLOBAL_HEADER).data
     if not "<title>Redirecting" in data:
-        token = scrapertools.find_single_match(data, 'name="login_form\[_token\]" value="([^"]+)"')
-        redirect_url = scrapertools.find_single_match(data, 'name="login_form\[redirect_url\]" value="([^"]+)"')
+        token = scrapertools.find_single_match(data, r'name="login_form\[_token\]" value="([^"]+)"')
+        redirect_url = scrapertools.find_single_match(data, r'name="login_form\[redirect_url\]" value="([^"]+)"')
         post = "login_form%5Bname%5D=" + user + "&login_form%5Bpassword%5D=" + password + \
                "&login_form%5Bredirect_url%5D=" + redirect_url + "&login_form%5B_token%5D=" + token
         data = httptools.downloadpage(login_page, post=post, headers=GLOBAL_HEADER).data

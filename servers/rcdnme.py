@@ -28,7 +28,7 @@ def get_video_url(page_url, premium=False, user="", password="", video_password=
         data = jsunpack.unpack(data).replace("\\", "")
     video_urls = []
     videos = scrapertools.find_multiple_matches(data, 'file":"([^"]+)","label":"(.*?)"')
-    subtitulo = scrapertools.find_single_match(data, 'tracks:\s*\[{"file":"(.*?)"')
+    subtitulo = scrapertools.find_single_match(data, r'tracks:\s*\[{"file":"(.*?)"')
     if "http" not in subtitulo and subtitulo != "":
         subtitulo = "https://rcdn.me" + subtitulo
 

@@ -17,6 +17,6 @@ def get_video_url(page_url, premium=False, user="", password="", video_password=
     global data
     logger.debug("(page_url='%s')" % page_url)
     video_urls = []
-    match = scrapertools.find_single_match(data, 'file:\s+"([^"]+)')
+    match = scrapertools.find_single_match(data, r'file:\s+"([^"]+)')
     video_urls.append(['.mp4', match])
     return video_urls

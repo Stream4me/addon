@@ -207,7 +207,7 @@ def findvideos(item):
             if lang:
                 title = '{} [{}]'.format(title, lang)
 
-            sizematch = support.match(size, patron='(\d+(?:\.\d+)?)\s* (\w+)').match
+            sizematch = support.match(size, patron=r'(\d+(?:\.\d+)?)\s* (\w+)').match
             sizenumber = float(sizematch[0])
             if sizematch[1].lower() == 'gb':
                 sizenumber = sizenumber * 1024

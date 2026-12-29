@@ -53,7 +53,7 @@ def get_video_url(page_url, user="", password="", video_password=""):
         url = page_url
         headers_string = httptools.get_url_headers(page_url, forced=True)
 
-        quality = scrapertools.find_single_match (url, '.itag=(\d+).')
+        quality = scrapertools.find_single_match (url, r'.itag=(\d+).')
         if not quality:
             quality = '59'
         streams.append((quality, url))
@@ -71,7 +71,7 @@ def get_video_url(page_url, user="", password="", video_password=""):
 
         headers_string = httptools.get_url_headers(page_url, forced=True)
         streams = scrapertools.find_multiple_matches(data,
-                                                     'itag=(\d+)&url=(.*?)(?:;.*?quality=.*?(?:,|&)|&quality=.*?(?:,|&))')
+                                                     r'itag=(\d+)&url=(.*?)(?:;.*?quality=.*?(?:,|&)|&quality=.*?(?:,|&))')
 
     itags = {'18': '360p', '22': '720p', '34': '360p', '35': '480p', '37': '1080p', '43': '360p', '59': '480p'}
     for itag, video_url in streams:

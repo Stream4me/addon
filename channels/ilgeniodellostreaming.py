@@ -101,7 +101,7 @@ def episodios(item):
     patronBlock = r'<h1>.*?[ ]?(?:\[(?P<lang>.+?\]))?</h1>.+?<div class="se-a" style="display:block">\s*<ul class="episodios">(?P<block>.*?)</ul>\s*</div>\s*</div>\s*</div>\s*</div>\s*</div>'
     patron = r'<a href="(?P<url>[^"]+)"><img src="(?P<thumb>[^"]+)">.*?'\
              '<div class="numerando">(?P<episode>[^<]+).*?<div class="episodiotitle">'\
-             '[^>]+>(?P<title>[^<]+)<\/a>'
+             r'[^>]+>(?P<title>[^<]+)<\/a>'
     # debugBlock = True
     return locals()
 

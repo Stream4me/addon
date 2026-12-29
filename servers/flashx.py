@@ -63,11 +63,11 @@ def get_video_url(page_url, premium=False, user="", password="", video_password=
     playnow = scrapertools.find_single_match(data, 'https://www.flashx.../dl[^"]+')
     # Para obtener el f y el fxfx
     js_fxfx = "https://www." + scrapertools.find_single_match(data.replace("//", "/"),
-                                                              """(?is)(flashx.../js\w+/c\w+.*?[^(?:'|")]+)""")
+                                                              r"""(?is)(flashx.../js\w+/c\w+.*?[^(?:'|")]+)""")
     if len(js_fxfx) > 15:
         data_fxfx = httptools.downloadpage(js_fxfx).data
         mfxfx = scrapertools.find_single_match(data_fxfx, 'get.*?({.*?})').replace("'", "").replace(" ", "")
-        matches = scrapertools.find_multiple_matches(mfxfx, '(\w+):(\w+)')
+        matches = scrapertools.find_multiple_matches(mfxfx, r'(\w+):(\w+)')
         for f, v in matches:
             pfxfx += f + "=" + v + "&"
     logger.debug("mfxfxfx1= %s" % js_fxfx)
@@ -81,7 +81,7 @@ def get_video_url(page_url, premium=False, user="", password="", video_password=
     httptools.downloadpage(cgi_counter, cookies=False)
     
     ts = int(time.time())
-    flash_ts = scrapertools.find_single_match(flashx_hash_f, '-(\d{10})-')
+    flash_ts = scrapertools.find_single_match(flashx_hash_f, r'-(\d{10})-')
     wait_time = int(flash_ts) - ts
     platformtools.dialog_notification('Cargando flashx', 'Espera de %s segundos requerida' % wait_time)
     
@@ -102,7 +102,7 @@ def get_video_url(page_url, premium=False, user="", password="", video_password=
         except:
             pass
 
-    matches = scrapertools.find_multiple_matches(data, "(eval\(function\(p,a,c,k.*?)\s+</script>")
+    matches = scrapertools.find_multiple_matches(data, r"(eval\(function\(p,a,c,k.*?)\s+</script>")
     video_urls = []
     for match in matches:
         try:

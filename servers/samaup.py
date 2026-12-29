@@ -23,7 +23,7 @@ def get_video_url(page_url, premium=False, user="", password="", video_password=
     video_urls = []
     ext = 'mp4'
 
-    packed = scrapertools.find_single_match(data, "text/javascript'>(eval.*?)\s*</script>")
+    packed = scrapertools.find_single_match(data, r"text/javascript'>(eval.*?)\s*</script>")
     unpacked = jsunpack.unpack(packed)
     logger.error(unpacked)
     media_url = scrapertools.find_single_match(unpacked, 'file:"([^"]+)"')

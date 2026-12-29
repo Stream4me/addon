@@ -112,7 +112,7 @@ def run(item=None):
                     item.page = int(page)
                 else:
                     import re
-                    item.url = re.sub('([=/])[0-9]+(/?)$', '\g<1>' + page + '\g<2>', item.url)
+                    item.url = re.sub('([=/])[0-9]+(/?)$', r'\g<1>' + page + r'\g<2>', item.url)
                 xbmc.executebuiltin("Container.Update(%s?%s)" % (sys.argv[0], item.tourl()))
 
         # Special action for adding a movie to the library

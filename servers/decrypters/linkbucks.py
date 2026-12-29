@@ -34,8 +34,8 @@ def get_long_url(short_url):
         for name, value in response_headers:
             if name == "set-cookie":
                 logger.debug("Set-Cookie: " + value)
-                cookie_name = scrapertools.scrapertools.find_single_match(value, '(.*?)\=.*?\;')
-                cookie_value = scrapertools.scrapertools.find_single_match(value, '.*?\=(.*?)\;')
+                cookie_name = scrapertools.scrapertools.find_single_match(value, r'(.*?)\=.*?\;')
+                cookie_value = scrapertools.scrapertools.find_single_match(value, r'.*?\=(.*?)\;')
                 request_headers.append(["Cookie", cookie_name + "=" + cookie_value])
 
         body, response_headers = scrapertools.read_body_and_headers(url, headers=request_headers)

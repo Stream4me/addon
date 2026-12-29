@@ -487,7 +487,7 @@ def find_and_set_infoLabels(item):
         title = item.contentSerieName
 
     # Se il titolo include l'(anno) lo rimuoviamo
-    year = scrapertools.find_single_match(title, "^.+?\s*(\(\d{4}\))$")
+    year = scrapertools.find_single_match(title, r"^.+?\s*(\(\d{4}\))$")
     if year:
         title = title.replace(year, "").strip()
         item.infoLabels['year'] = year[1:-1]

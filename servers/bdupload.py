@@ -28,7 +28,7 @@ def get_video_url(page_url, user="", password="", video_password=""):
         post += nombre + "=" + valor + "&"
     time.sleep(1)
     data1 = httptools.downloadpage(page_url, post = post, headers = headers).data
-    patron = "window.open\('([^']+)"
+    patron = r"window.open\('([^']+)"
     file = scrapertools.find_single_match(data1, patron).replace(" ","%20")
     file += "|User-Agent=" + httptools.get_user_agent()
     file += "&Host=fs30.indifiles.com:182"

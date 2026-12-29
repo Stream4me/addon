@@ -31,9 +31,9 @@ def get_video_url(page_url, premium=False, user="", password="", video_password=
     logger.debug("(page_url='%s')" % page_url)
     video_urls = []
     data = httptools.downloadpage(page_url).data
-    matches = scrapertools.find_multiple_matches(data, '<source src="([^"]+)" type="video/(\w+)')
+    matches = scrapertools.find_multiple_matches(data, r'<source src="([^"]+)" type="video/(\w+)')
     for media_url, ext in matches:
-        calidad = scrapertools.find_single_match(media_url, '(\d+)\.%s' % ext)
+        calidad = scrapertools.find_single_match(media_url, r'(\d+)\.%s' % ext)
         video_urls.append([calidad + "p ." + ext + " [vk]", media_url])
     video_urls.sort(key=lambda it: int(it[0].split("p ", 1)[0]))
     for video_url in video_urls:
@@ -45,8 +45,8 @@ def login():
     data = httptools.downloadpage("https://vk.com").data
     if "data-href" in data:
         return True
-    ip_h = scrapertools.find_single_match(data, 'ip_h=(\w+)')
-    lg_h = scrapertools.find_single_match(data, 'lg_h=(\w+)')
+    ip_h = scrapertools.find_single_match(data, r'ip_h=(\w+)')
+    lg_h = scrapertools.find_single_match(data, r'lg_h=(\w+)')
     vkemail = config.get_setting("vkemail",server="vk")
     vkpassword = config.get_setting("vkpassword",server="vk")
     post = {"act":"login","role":"al_frame","expire":"","recaptcha":"","captcha_sid":"","captcha_key":"","_origin":"https://vk.com","email":vkemail,"pass":vkpassword, "ip_h":ip_h, "lg_h":lg_h}

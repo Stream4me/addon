@@ -24,9 +24,9 @@ def get_video_url(page_url, premium=False, user="", password="", video_password=
     if "p,a,c,k,e,d" in data:
         data = jsunpack.unpack(data).replace("\\", "")
     video_urls = []
-    videos = scrapertools.find_multiple_matches(data, 'file\s*:\s*"([^"]+)",label:"(.*?)"')
+    videos = scrapertools.find_multiple_matches(data, r'file\s*:\s*"([^"]+)",label:"(.*?)"')
     # Detección de subtítulos
-    subtitulo = scrapertools.find_single_match(data, 'tracks:\s*\[{file:"(.*?)"')
+    subtitulo = scrapertools.find_single_match(data, r'tracks:\s*\[{file:"(.*?)"')
     if "http" not in subtitulo:
         subtitulo = "http://fastplay.cc" + subtitulo
     for video_url, video_calidad in videos:

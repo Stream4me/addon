@@ -72,7 +72,7 @@ def registerOrLogin(page_url):
                                                         # 'captcha': reg['captcha']})
         if '/register' in regPost.url:
             error = scrapertools.htmlclean(scrapertools.find_single_match(regPost.data, 'Impossibile proseguire.*?</div>'))
-            error = scrapertools.unescape(scrapertools.re.sub('\n\s+', ' ', error))
+            error = scrapertools.unescape(scrapertools.re.sub('\n\\s+', ' ', error))
             platformtools.dialog_ok('HDmario', error)
             return False
         if reg['email'] == mailbox.address:
@@ -134,7 +134,7 @@ def get_video_url(page_url, premium=False, user="", password="", video_password=
     from lib import jsunpack_js2py
     unpacked = jsunpack_js2py.unpack(scrapertools.find_single_match(data, '(eval.*?)</'))
     # p,a,c,k,e,d data -> xhr.setRequestHeader
-    secureProof = scrapertools.find_single_match(unpacked, """X-Secure-Proof['"]\s*,\s*['"]([^"']+)""")
+    secureProof = scrapertools.find_single_match(unpacked, r"""X-Secure-Proof['"]\s*,\s*['"]([^"']+)""")
     logger.debug('X-Secure-Proof=' + secureProof)
 
     data = httptools.downloadpage(baseUrl + '/pl/' + page_url.split('/')[-1].replace('?', ''), headers=[['X-Secure-Proof', secureProof]]).data

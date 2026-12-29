@@ -21,7 +21,7 @@ def get_video_url(page_url, user="", password="", video_password=""):
     logger.error("(page_url='%s')" % page_url)
     videos = []
     data = httptools.downloadpage(page_url).data
-    packed = scrapertools.find_single_match(data, "</script>\s*<script>\s*(eval.*?)\s*</script>")
+    packed = scrapertools.find_single_match(data, r"</script>\s*<script>\s*(eval.*?)\s*</script>")
     unpacked = jsunpack.unpack(packed)
     logger.error(unpacked)
     videos = scrapertools.find_multiple_matches(unpacked, 'vldAb="([^"]+)')

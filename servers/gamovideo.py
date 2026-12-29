@@ -100,7 +100,7 @@ def get_gcookie(data, realcheck=False):
             return True, data
         except:
             pass
-    patron = '\("\d","(\d)",\d\).*?\'(\w+)'
+    patron = '\\("\\d","(\\d)",\\d\\).*?\'(\\w+)'
     scraper = scrapertools.find_single_match(data,patron)
     if scraper:
         gcookie = "%s=%s;" % (scraper[1], scraper[0])

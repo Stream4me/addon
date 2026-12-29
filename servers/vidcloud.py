@@ -47,7 +47,7 @@ def get_video_url(page_url, premium=False, user="", password="", video_password=
         data = httptools.downloadpage(page_url, headers=headers).data
         data = data.replace('\\\\', '\\').replace('\\','')
 
-        media_urls = scrapertools.find_multiple_matches(data, '\{"file"\s*:\s*"([^"]+)"\}')
+        media_urls = scrapertools.find_multiple_matches(data, r'\{"file"\s*:\s*"([^"]+)"\}')
 
         for media_url in media_urls:
             ext = "mp4"

@@ -243,7 +243,7 @@ def registerOrLogin():
 
         if regPost.url == register_url:
             error = scrapertools.htmlclean(scrapertools.find_single_match(regPost.data, 'Impossibile proseguire.*?</div>'))
-            error = scrapertools.unescape(scrapertools.re.sub('\n\s+', ' ', error))
+            error = scrapertools.unescape(scrapertools.re.sub('\n\\s+', ' ', error))
             platformtools.dialog_ok('AltadefinizioneCommunity', error)
             return False
         if reg['email'] == mailbox.address:

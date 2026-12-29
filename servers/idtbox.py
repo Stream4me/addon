@@ -25,7 +25,7 @@ def get_video_url(page_url, premium=False, user="", password="", video_password=
     logger.debug("url=" + page_url)
     logger.error(data)
     video_urls = []
-    patron = 'source src="([^"]+)" type="([^"]+)" res=(\d+)'
+    patron = r'source src="([^"]+)" type="([^"]+)" res=(\d+)'
     matches = re.compile(patron, re.DOTALL).findall(data)
 
     for url, ext, res in matches:

@@ -22,7 +22,7 @@ def get_video_url(page_url, user="", password="", video_password=""):
     logger.debug("(page_url='%s')" % page_url)
     video_urls = []
     data = httptools.downloadpage(page_url).data
-    bloque = scrapertools.find_single_match(data, 'sources:.\[.*?]')
+    bloque = scrapertools.find_single_match(data, r'sources:.\[.*?]')
     matches = scrapertools.find_multiple_matches(bloque, '(http.*?)"')
     for videourl in matches:
         extension = extension = scrapertools.get_filename_from_url(videourl)[-4:]

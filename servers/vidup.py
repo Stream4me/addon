@@ -37,7 +37,7 @@ def get_video_url(page_url, premium=False, user="", password="", video_password=
     url = httptools.downloadpage(page_url, follow_redirects=False, headers=headers, only_headers=True).headers.get("location", "")
     logger.error(url)
     data = httptools.downloadpage("https://vidup.io/api/serve/video/" + scrapertools.find_single_match(url, "embed.([A-z0-9]+)"), post=post).data
-    bloque = scrapertools.find_single_match(data, 'qualities":\{(.*?)\}')
+    bloque = scrapertools.find_single_match(data, r'qualities":\{(.*?)\}')
     matches = scrapertools.find_multiple_matches(bloque, '"([^"]+)":"([^"]+)')
     for res, media_url in matches:
         video_urls.append(

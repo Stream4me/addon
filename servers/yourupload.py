@@ -28,7 +28,7 @@ def get_video_url(page_url, premium=False, user="", password="", video_password=
             patron = 'class="btn btn-success" href="([^"]+)"'
             url = scrapertools.find_single_match(data, patron).replace('amp;', '')
         else:
-            url = scrapertools.find_single_match(data, "file:\s*'([^']+)'")
+            url = scrapertools.find_single_match(data, r"file:\s*'([^']+)'")
     if url:
         if "vidcache" not in url:
             url = "https://www.yourupload.com%s" % url

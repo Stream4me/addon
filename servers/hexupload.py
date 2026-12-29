@@ -29,7 +29,7 @@ def get_video_url(page_url, premium=False, user="", password="", video_password=
             "adblock_detected": "0"
         }
         data = httptools.downloadpage(page_url, post=post).data
-        media_url, filename = scrapertools.find_single_match(data, "ldl\.ld\('([^']+)','([^']+)")
+        media_url, filename = scrapertools.find_single_match(data, r"ldl\.ld\('([^']+)','([^']+)")
         media_url = base64.b64decode(media_url).decode()
         filename = base64.b64decode(filename).decode()
         video_urls.append([filename.split('.')[-1], media_url])

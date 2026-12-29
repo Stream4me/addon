@@ -22,7 +22,7 @@ def get_video_url(page_url, premium=False, user="", password="", video_password=
     page_url = page_url.replace("https","http") + "?wmode=transparent"
     data = httptools.downloadpage(page_url).data
     media_url = scrapertools.find_single_match(data, 'src: "([^"]+)"')
-    qualities = scrapertools.find_single_match(data, 'qualities: (\[.*?\])')
+    qualities = scrapertools.find_single_match(data, r'qualities: (\[.*?\])')
     qualities = scrapertools.find_multiple_matches(qualities, ' "([^"]+)')
     for calidad in qualities:
         media = media_url

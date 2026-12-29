@@ -24,7 +24,7 @@ def get_video_url(page_url, premium=False, user="", password="", video_password=
     logger.debug()
     video_urls = []
     data = httptools.downloadpage(page_url).data
-    data = scrapertools.find_single_match(data, 'var srca = \[(.*?)\]')
+    data = scrapertools.find_single_match(data, r'var srca = \[(.*?)\]')
     matches = scrapertools.find_multiple_matches(data, 'file: "([^"]+)", label: "([^"]+)"')
     for url,quality in matches:
         if not url.startswith("http"):

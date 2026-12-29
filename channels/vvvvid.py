@@ -269,7 +269,7 @@ def make_itemlist(itemlist, item, data):
     for key in data['data']:
         if search.lower() in encode(key['title']).lower():
             title = encode(key['title'])
-            fulltitle=re.split(' - |\(', title)[0].strip()
+            fulltitle=re.split(r' - |\(', title)[0].strip()
             ct = key.get('show_type_name', '').lower()
 
             if ct == 'serie': contentType = 'tvshow'

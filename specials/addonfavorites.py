@@ -61,7 +61,7 @@ def save_log_lista_shared(msg):
     with open(fullfilename, 'a') as f: f.write(msg); f.close()
 
 # Clean text to use as file name
-def text_clean(txt, disallowed_chars = '[^a-zA-Z0-9\-_()\[\]. ]+', blank_char = ' '):
+def text_clean(txt, disallowed_chars = r'[^a-zA-Z0-9\-_()\[\]. ]+', blank_char = ' '):
     import unicodedata
     if not isinstance(txt, unicode): # unicode is a default on python 3
         txt = unicode(txt, 'utf-8')

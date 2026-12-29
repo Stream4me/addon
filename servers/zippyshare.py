@@ -33,11 +33,11 @@ def get_video_url(page_url, premium=False, user="", password="", video_password=
     video_urls = []
 
     data = httptools.downloadpage(page_url).data
-    match = re.search('(.+)/v/(\w+)/file.html', page_url)
+    match = re.search(r'(.+)/v/(\w+)/file.html', page_url)
     domain = match.group(1)
-    patron = 'getElementById\(\'dlbutton\'\).href\s*=\s*"(.*?)";'
+    patron = 'getElementById\\(\'dlbutton\'\\).href\\s*=\\s*"(.*?)";'
     media_url = scrapertools.find_single_match(data, patron)
-    numbers = scrapertools.find_single_match(media_url, '\((.*?)\)')
+    numbers = scrapertools.find_single_match(media_url, r'\((.*?)\)')
     url = media_url.replace('" + (' + numbers + ') + "', '%s' %eval(numbers))
 
     mediaurl = '%s%s' % (domain, url)

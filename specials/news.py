@@ -124,7 +124,7 @@ def set_category_context(item):
                      "extra": item.extra,
                      "action": "setting_channel",
                      "channel": item.channel}]
-    item.category = config.get_localized_string(60679) % re.sub('\[[^\]]+\]','',item.title).strip()
+    item.category = config.get_localized_string(60679) % re.sub(r'\[[^\]]+\]','',item.title).strip()
 
 
 def get_channels_list():
@@ -424,9 +424,9 @@ def get_title(item):
         title = item.title
 
     # We clean the title of previous format labels
-    title = re.compile("\[/*COLO.*?\]", re.DOTALL).sub("", title)
-    title = re.compile("\[/*B\]", re.DOTALL).sub("", title)
-    title = re.compile("\[/*I\]", re.DOTALL).sub("", title)
+    title = re.compile(r"\[/*COLO.*?\]", re.DOTALL).sub("", title)
+    title = re.compile(r"\[/*B\]", re.DOTALL).sub("", title)
+    title = re.compile(r"\[/*I\]", re.DOTALL).sub("", title)
 
 
     title = '[B]'+title+'[/B]'

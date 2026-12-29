@@ -20,9 +20,9 @@ def get_video_url(page_url, premium=False, user="", password="", video_password=
     video_urls = []
     media_urls = scrapertools.find_multiple_matches(data, 'file:"([^"]+)"')
     if not media_urls:
-        packed = scrapertools.find_single_match(data, "text/javascript'>(.*?)\s*</script>")
+        packed = scrapertools.find_single_match(data, r"text/javascript'>(.*?)\s*</script>")
         unpacked = jsunpack.unpack(packed)
-        media_urls = scrapertools.find_multiple_matches(unpacked, 'file:\s*"([^"]+)"')
+        media_urls = scrapertools.find_multiple_matches(unpacked, r'file:\s*"([^"]+)"')
 
     for media_url in media_urls:
         media_url += "|Referer=%s" %page_url

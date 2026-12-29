@@ -33,7 +33,7 @@ def get_video_url(page_url, premium=False, user="", password="", video_password=
         if media_url.endswith(".smil"):
             smil_data = httptools.downloadpage(media_url).data
             rtmp = scrapertools.find_single_match(smil_data, 'base="([^"]+)"')
-            playpaths = scrapertools.find_single_match(smil_data, 'src="([^"]+)" height="(\d+)"')
+            playpaths = scrapertools.find_single_match(smil_data, r'src="([^"]+)" height="(\d+)"')
             mp4 = "http:" + scrapertools.find_single_match(rtmp, '(//[^:]+):') + "/%s/" + \
                   scrapertools.find_single_match(data, '"Watch video ([^"]+")').replace(' ', '.') + ".mp4"
             for playpath, inf in playpaths:

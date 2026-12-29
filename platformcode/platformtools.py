@@ -575,7 +575,7 @@ def get_view_mode(item, parent_item):
 
 def set_view_mode(url, mode):
     import re
-    find = re.findall('(%\d\w)', url, flags=re.DOTALL)
+    find = re.findall(r'(%\d\w)', url, flags=re.DOTALL)
     for f in find:
         url = url.replace(f, f.lower())
 

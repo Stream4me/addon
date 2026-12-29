@@ -32,7 +32,7 @@ def get_video_url(page_url, premium=False, user="", password="", video_password=
     post = urllib.urlencode(post)
     url = page_url
     data = httptools.downloadpage("https://vev.io/api/serve/video/" + scrapertools.find_single_match(url, "embed/([A-z0-9]+)"), post=post).data
-    bloque = scrapertools.find_single_match(data, 'qualities":\{(.*?)\}')
+    bloque = scrapertools.find_single_match(data, r'qualities":\{(.*?)\}')
     matches = scrapertools.find_multiple_matches(bloque, '"([^"]+)":"([^"]+)')
     for res, media_url in matches:
         video_urls.append(

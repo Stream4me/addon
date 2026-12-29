@@ -35,14 +35,14 @@ def get_video_url(page_url, premium = False, user = "", password = "", video_pas
             if not page_url:
                 page_url = scrapertools.find_single_match(data, '<input type="hidden" id="link" value="([^"]+)')
     data = re.sub(r'"|\n|\r|\t|&nbsp;|<br>|\s{2,}', "", data)
-    code = scrapertools.find_single_match(data, '(?s)<script>\s*ﾟωﾟ(.*?)</script>').strip()
+    code = scrapertools.find_single_match(data, r'(?s)<script>\s*ﾟωﾟ(.*?)</script>').strip()
     text_decode = aadecode(code)
-    funcion, clave = re.findall("func\.innerHTML = (\w*)\('([^']*)', ", text_decode, flags=re.DOTALL)[0]
+    funcion, clave = re.findall(r"func\.innerHTML = (\w*)\('([^']*)', ", text_decode, flags=re.DOTALL)[0]
     # decodificar javascript en campos html hidden
     # --------------------------------------------
     oculto = re.findall('<input type=hidden value=([^ ]+) id=func', data, flags=re.DOTALL)[0]
     funciones = resuelve(clave, base64.b64decode(oculto))
-    url, type = scrapertools.find_single_match(funciones, "setAttribute\('src', '(.*?)'\);\s.*?type', 'video/(.*?)'")
+    url, type = scrapertools.find_single_match(funciones, r"setAttribute\('src', '(.*?)'\);\s.*?type', 'video/(.*?)'")
     video_urls.append(['upvid [%s]' % type ,url])
     return video_urls
 

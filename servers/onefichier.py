@@ -38,7 +38,7 @@ def get_video_url(page_url, premium=False, user="", password="", video_password=
         logger.debug("cookies=" + cookies)
 
         # 1fichier.com   TRUE    /   FALSE   1443553315  SID imC3q8MQ7cARw5tkXeWvKyrH493rR=1yvrjhxDAA0T0iEmqRfNF9GXwjrwPHssAQ
-        sid_cookie_value = scrapertools.find_single_match(cookies, "1fichier.com.*?SID\s+([A-Za-z0-9\+\=]+)")
+        sid_cookie_value = scrapertools.find_single_match(cookies, r"1fichier.com.*?SID\s+([A-Za-z0-9\+\=]+)")
         logger.debug("sid_cookie_value=" + sid_cookie_value)
 
         # .1fichier.com  TRUE    /   FALSE   1443553315  SID imC3q8MQ7cARw5tkXeWvKyrH493rR=1yvrjhxDAA0T0iEmqRfNF9GXwjrwPHssAQ

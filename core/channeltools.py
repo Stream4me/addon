@@ -241,7 +241,7 @@ def get_channel_setting(name, channel, default=None):
 
     Returns the value of the parameter 'name' in the own configuration of the channel 'channel'.
 
-    Look in the path \addon_data\plugin.video.s4me\settings_channels for the file channel_data.json and read
+    Look in the path \addon_data\\plugin.video.s4me\\settings_channels for the file channel_data.json and read
     the value of the parameter 'name'. If it is not there, the default of the channel.json file in the channels folder is
     returned. If the parameter 'name' also does not exist in the channel.json file the default parameter is returned.
     Reading never writes the file: only set_channel_setting does.
@@ -283,7 +283,7 @@ def set_channel_setting(name, value, channel):
     Set 'value' as the value of the parameter 'name' in the own configuration of the channel 'channel'.
     Returns the changed value or None if the assignment could not be completed.
 
-    If the name of the channel is specified, search in the path \addon_data\plugin.video.s4me\settings_channels the
+    If the name of the channel is specified, search in the path \addon_data\\plugin.video.s4me\\settings_channels the
     channel_data.json file and set the parameter 'name' to the value indicated by 'value'.
     If the parameter 'name' does not exist, it adds it, with its value, to the corresponding file.
 

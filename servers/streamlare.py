@@ -24,7 +24,7 @@ def get_video_url(page_url, premium=False, user="", password="", video_password=
     global data, response
     logger.info("(page_url='%s')" % page_url)
     video_urls = []
-    id = scrapertools.find_single_match(page_url, '/e/(\w+)')
+    id = scrapertools.find_single_match(page_url, r'/e/(\w+)')
     post = {"id": id}
     data = httptools.downloadpage("https://streamlare.com/api/video/stream/get", post=post).data.replace("\\","")
     matches = scrapertools.find_multiple_matches(data, 'file":"([^"]+)')
