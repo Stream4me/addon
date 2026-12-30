@@ -554,6 +554,15 @@ if __name__ == "__main__":
     ripresa.daemon = True
     ripresa.start()
 
+    # sulla Fire: fermandosi su "Cerca" si apre la tastiera con la dettatura
+    try:
+        from platformcode import cerca_subito
+        cerca = threading.Thread(target=cerca_subito.controlla)
+        cerca.daemon = True
+        cerca.start()
+    except Exception:
+        logger.error(traceback.format_exc())
+
     # impostazione nascosta: la cartella di FlareSolverr nelle impostazioni si vede solo dove si puo scaricare
     try:
         from core import flaresolverr_pc

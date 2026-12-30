@@ -1270,7 +1270,7 @@ def scopri_scegli_voci(item, controllo, n):
     if scelti and any(x[0] == 0 for x in scelti):
         # "Cerca un altro...": il nome si scrive e si cerca su TMDB
         scelti = [x for x in scelti if x[0] != 0]
-        testo = platformtools.dialog_input('', scelte['titolo'] + ' da cercare')
+        testo = platformtools.dialog_search('', scelte['titolo'] + ' da cercare')
         trovati = _scopri_studi(testo, item.tipo_scopri or 'movie') if testo else None
         nuovi = [x for x in trovati or [] if x[0] not in [y[0] for y in scelti]]
         scelti += nuovi
@@ -1489,7 +1489,7 @@ def cerca_cartella(item):
         # niente da elencare: la tastiera subito, come la ricerca di S4Me
         from core import channeltools
         ultima = channeltools.get_channel_setting('Last_searched', 'search', '') if config.get_setting('last_search') else ''
-        testo = platformtools.dialog_input(ultima)
+        testo = platformtools.dialog_search(ultima)
         if testo is None:
             return None
         channeltools.set_channel_setting('Last_searched', testo, 'search')
@@ -2028,7 +2028,7 @@ def collezioni(item):
 
 def cerca_collezioni(item):
     logger.debug()
-    testo = platformtools.dialog_input('', 'Cerca una collezione')
+    testo = platformtools.dialog_search('', 'Cerca una collezione')
     if not testo:
         return []
     itemlist = []

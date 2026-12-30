@@ -103,6 +103,18 @@ def dialog_input(default="", heading="", hidden=False):
         return None
 
 
+def dialog_search(default="", heading=""):
+    """Testo da cercare. Sulla Fire, se attivato nelle impostazioni, usa la tastiera di sistema con la dettatura."""
+    if config.get_setting('ricerca_voce_fire'):
+        try:
+            from platformcode import cerca_subito, tastiera_android
+            if tastiera_android.disponibile():
+                return cerca_subito.chiedi(default or '')
+        except Exception as e:
+            logger.error('tastiera di sistema: %s' % e)
+    return dialog_input(default, heading)
+
+
 def dialog_numeric(_type, heading, default=""):
     dialog = xbmcgui.Dialog()
     d = dialog.numeric(_type, heading, default)

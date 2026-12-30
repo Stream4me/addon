@@ -66,7 +66,7 @@ def search_star(item):
     return itemlist
 
 def search_(item):
-    text = platformtools.dialog_input(heading=item.title)
+    text = platformtools.dialog_search(heading=item.title)
     if text:
         if "imdb" in item.url:
             item.url = item.url.format(text.replace(" ", "+"))

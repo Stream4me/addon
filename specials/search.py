@@ -106,7 +106,7 @@ def new_search(item):
     if item.search_text:
         searched_text = item.search_text
     else:
-        searched_text = platformtools.dialog_input(default=last_search, heading='')
+        searched_text = platformtools.dialog_search(last_search)
 
     save_search(searched_text)
     if not searched_text:

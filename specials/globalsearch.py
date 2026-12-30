@@ -276,7 +276,7 @@ class SearchWindow(xbmcgui.WindowXML):
             if not self.item.text:
                 if config.get_setting('last_search'): last_search = channeltools.get_channel_setting('Last_searched', 'search', '')
                 else: last_search = ''
-                if not self.item.text: self.item.text = platformtools.dialog_input(default=last_search, heading='')
+                if not self.item.text: self.item.text = platformtools.dialog_search(last_search)
                 if self.item.text:
                     channeltools.set_channel_setting('Last_searched', self.item.text, 'search')
                     if self.item.mode == 'all':

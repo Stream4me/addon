@@ -500,7 +500,11 @@ def search(item):
         else:
             last_search = ''
 
-        search_text = platformtools.dialog_input(last_search)
+        if item.channel == 'url':
+            # qui si scrive un indirizzo, non un titolo
+            search_text = platformtools.dialog_input(last_search)
+        else:
+            search_text = platformtools.dialog_search(last_search)
         if search_text is None:
             return
         channeltools.set_channel_setting('Last_searched', search_text, 'search')
