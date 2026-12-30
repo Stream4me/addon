@@ -684,8 +684,6 @@ def download_hls(url, item):
                             "downloadCompleted": size if status == STATUS_CODES.completed else 0,
                             "downloadProgress": progresso,
                             "downloadFilename": rel})
-    platformtools.dialog_notification('HLS', 'completato' if status == STATUS_CODES.completed
-                                      else 'fermato' if status == STATUS_CODES.canceled else 'errore', sound=False)
     return {"downloadUrl": url, "downloadStatus": status, "downloadSize": size,
             "downloadProgress": progresso,
             "downloadCompleted": size if status == STATUS_CODES.completed else 0,

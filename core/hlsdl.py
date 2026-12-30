@@ -819,11 +819,7 @@ def download(m3u8_url, dest_base, headers=None, ua=None, workers=WORKERS, fermat
         pass
     r = download_hls_ffmpeg(m3u8_url, dest_base + '.mp4', headers, ua)
     if r:
-        _notify('Download completato')
         return r
     if in_chiusura():
         return None
-    r = download_hls_python(m3u8_url, dest_base + '.ts', headers, ua, workers, avanzamento)
-    if r:
-        _notify('Download completato')
-    return r
+    return download_hls_python(m3u8_url, dest_base + '.ts', headers, ua, workers, avanzamento)
