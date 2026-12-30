@@ -1363,15 +1363,29 @@ def rimetti_stato_kodi(stato):
     if not (voce.get('resume') or {}).get('position'):
         return                                   # senza punto di ripresa Kodi non cambia nulla
 
+    leggi, dettagli = imposta.replace('.Set', '.Get'), chiave[:-2] + 'details'
+    punto, totale = float(voce['resume']['position']), float(voce['resume'].get('total') or 0)
+    visto = int(voce.get('playcount') or 0)
+
+    def cambiato():
+        dati = get_data({"jsonrpc": "2.0", "method": leggi, "id": 1,
+                         "params": {chiave: voce[chiave], "properties": ["playcount", "resume"]}})
+        ora = (dati.get('result') or {}).get(dettagli)
+        return bool(ora) and (int(ora.get('playcount') or 0) != visto
+                              or abs(float((ora.get('resume') or {}).get('position') or 0) - punto) > 1)
+
     def lavoro():
-        xbmc.sleep(1500)
+        # si rimette appena cambia, cosi l'icona "in corso" non sparisce dall'elenco. Si guarda per 3 secondi perche'
+        # Kodi puo scrivere visto e punto di ripresa in due momenti
         try:
-            resume = voce.get('resume') or {}
-            get_data({"jsonrpc": "2.0", "method": imposta, "id": 1,
-                      "params": {chiave: voce[chiave], "playcount": int(voce.get('playcount') or 0),
-                                 "resume": {"position": float(resume.get('position') or 0),
-                                            "total": float(resume.get('total') or 0)}}})
-            logger.info('Libreria di Kodi: stato di %s rimesso com\'era dopo il video finto' % voce.get('file', '')[-40:])
+            fine = time.time() + 3
+            while time.time() < fine:
+                if cambiato():
+                    get_data({"jsonrpc": "2.0", "method": imposta, "id": 1,
+                              "params": {chiave: voce[chiave], "playcount": visto,
+                                         "resume": {"position": punto, "total": totale}}})
+                    logger.info('Libreria di Kodi: stato di %s rimesso com\'era dopo il video finto' % voce.get('file', '')[-40:])
+                xbmc.sleep(50)
         except Exception:
             logger.error(traceback.format_exc())
     threading.Thread(target=lavoro).start()
