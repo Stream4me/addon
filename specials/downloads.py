@@ -379,8 +379,22 @@ def move_to_libray(item):
         path_title = os.path.dirname(item.downloadFilename)
         move_path = filetools.join(config.get_videolibrary_path(), FOLDER)
 
+    tvshow = None
+    if item.contentType == "episode" and item.infoLabels["tmdb_id"]:
+        contentSerieName = item.contentSerieName if item.contentSerieName else item.fulltitle
+        # tutti gli id: con il solo tmdb_id la serie finiva in una cartella diversa da quella dei video
+        ids = dict((k, item.infoLabels[k]) for k in ['tmdb_id', 'imdb_id', 'tvdb_id'] if item.infoLabels[k])
+        tvshow = Item(channel="downloads", contentType="tvshow", contentSerieName = contentSerieName,
+                      fulltitle = item.fulltitle, infoLabels=ids)
+        tvshow_path = videolibrarytools.save_tvshow(tvshow, [], silent=True)[3]
+        if tvshow_path:
+            path_title = filetools.basename(tvshow_path)
+
     download_path = filetools.join(DOWNLOAD_PATH, item.downloadFilename)
-    library_path = filetools.join(move_path, *filetools.split(item.downloadFilename)) 
+    if tvshow:
+        library_path = filetools.join(move_path, path_title, filetools.basename(item.downloadFilename))
+    else:
+        library_path = filetools.join(move_path, *filetools.split(item.downloadFilename))
     final_path = download_path
 
     if not filetools.isdir(filetools.dirname(library_path)):
@@ -392,12 +406,9 @@ def move_to_libray(item):
                             fulltitle = item.fulltitle,action="findvideos", infoLabels=item.infoLabels, url=library_path)
         videolibrarytools.save_movie(library_item, silent=True)
 
-    elif item.contentType == "episode" and item.infoLabels["tmdb_id"]:
-        contentSerieName = item.contentSerieName if item.contentSerieName else item.fulltitle
+    elif tvshow:
         library_item = Item(title=filetools.split(item.downloadFilename)[-1], channel="downloads", contentSerieName = contentSerieName,
                             fulltitle = item.fulltitle, action="findvideos", infoLabels=item.infoLabels, url=library_path)
-        tvshow = Item(channel="downloads", contentType="tvshow", contentSerieName = contentSerieName,
-                        fulltitle = item.fulltitle, infoLabels={"tmdb_id": item.infoLabels["tmdb_id"]})
         videolibrarytools.save_tvshow(tvshow, [library_item], silent=True)
 
     if filetools.isfile(library_path) and filetools.isfile(download_path):

@@ -562,6 +562,9 @@ def save_tvshow(item, episodelist, silent=False, override_active = False):
 
     if item.channel != "downloads" and not override_active :
         item_tvshow.active = 1  # to be updated daily when service is called
+    elif item.channel == "downloads":
+        # episodio scaricato: una serie gia' seguita continua ad aggiornarsi, una nuova non ha un canale in cui cercare
+        item_tvshow.active = item_tvshow.active or 0
     else:
         item_tvshow.active = item.active
 
