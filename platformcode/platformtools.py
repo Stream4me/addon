@@ -1748,6 +1748,7 @@ def play_torrent(item, xlistitem, mediaurl):
 
 # risposta gia data a Kodi aprendo il video dalla sua libreria: secondi da cui partire, None se non ha chiesto niente
 ripresa_scelta = None
+punto_kodi = 0
 
 
 def ripresa(item):
@@ -1756,7 +1757,7 @@ def ripresa(item):
     scelta, ripresa_scelta = ripresa_scelta, None
     played_time = get_played_time(item)
     if scelta is None:
-        return resume_playback(played_time)
+        return resume_playback(played_time or punto_kodi)
     if not scelta:
         return 0
     return played_time if played_time and played_time > 30 else scelta
@@ -1808,11 +1809,16 @@ def resume_playback(played_time):
         else:  # Resume Menu matches Skin Theme
             m, s = divmod(played_time, 60)
             h, m = divmod(m, 60)
-            idx = xbmcgui.Dialog().contextmenu(
-            [
-                xbmc.getLocalizedString(12022).format('%02d:%02d:%02d' % (h, m, s)),
-                xbmc.getLocalizedString(12021)
-            ])
+            finestra = xbmcgui.Window(10000)
+            finestra.setProperty('s4me_chiede', 'true')     # non deve rispondere rispondi_a_kodi
+            try:
+                idx = xbmcgui.Dialog().contextmenu(
+                [
+                    xbmc.getLocalizedString(12022).format('%02d:%02d:%02d' % (h, m, s)),
+                    xbmc.getLocalizedString(12021)
+                ])
+            finally:
+                finestra.clearProperty('s4me_chiede')
             # if the dialog is skipped (idx == -1)
             # or the second item is selected (idx == 1)
             # resume from the beginning

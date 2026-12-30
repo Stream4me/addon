@@ -1200,11 +1200,67 @@ def stato_kodi(item):
         return None
 
 
+def _domanda_ripresa_s4me():
+    # vero se la finestra aperta e' la domanda di Kodi "Riprendi" / "Riproduci dall'inizio" (due voci, il menu contestuale
+    # ne ha sempre di piu) e il titolo e' della videoteca di S4Me
+    if xbmcgui.Window(10000).getProperty('s4me_chiede'):    # la stessa finestra aperta da S4Me (menu come la skin)
+        return False
+    prima, seconda, terza = [xbmc.getInfoLabel('Control.GetLabel(%d)' % x) for x in (1001, 1002, 1003)]
+    if terza or not seconda or seconda != xbmc.getLocalizedString(12021):
+        return False
+    basi = tuple(x.replace('\\', '/').rstrip('/').lower() + '/'
+                 for x in (config.get_videolibrary_path(), config.get_videolibrary_config_path()))
+
+    def di_s4me(file):
+        file = file.replace('\\', '/').lower()
+        return file.endswith('.strm') and file.startswith(basi)
+
+    file = xbmc.getInfoLabel('ListItem.FileNameAndPath')
+    if file:
+        return di_s4me(file)
+    # dalla Home il titolo non si legge: si cerca nella libreria quello con il punto scritto nella domanda
+    trovati = []
+    for cerca, lista in (('VideoLibrary.GetMovies', 'movies'), ('VideoLibrary.GetEpisodes', 'episodes')):
+        dati = get_data({"jsonrpc": "2.0", "method": cerca, "id": 1,
+                         "params": {"properties": ["file", "resume"],
+                                    "filter": {"field": "inprogress", "operator": "true", "value": ""}}})
+        for voce in (dati.get('result') or {}).get(lista) or []:
+            punto = int((voce.get('resume') or {}).get('position') or 0)
+            if '%02d:%02d:%02d' % (punto // 3600, punto // 60 % 60, punto % 60) in prima:
+                trovati.append(voce['file'])
+    return bool(trovati) and all(di_s4me(x) for x in trovati)
+
+
+def rispondi_a_kodi():
+    # il punto di ripresa nella libreria di Kodi serve per "In corso" e per la percentuale vista, ma fa comparire anche la
+    # domanda di Kodi, che resta aperta finche non si risponde. Per la videoteca di S4Me si risponde da soli: chiede S4Me,
+    # con la finestra che dopo 10 secondi parte dall'inizio. Gira nel servizio
+    monitor = xbmc.Monitor()
+    finestra = xbmcgui.Window(10000)
+    while not monitor.waitForAbort(0.1):
+        if not xbmc.getCondVisibility('Window.IsActive(contextmenu)'):
+            continue
+        try:
+            if config.get_setting('videolibrary_kodi') and _domanda_ripresa_s4me():
+                finestra.setProperty('s4me_ripresa', str(time.time()))
+                xbmc.executebuiltin('SendClick(10106,1002)')
+        except Exception:
+            logger.error(traceback.format_exc())
+        while xbmc.getCondVisibility('Window.IsActive(contextmenu)') and not monitor.waitForAbort(0.1):
+            pass
+
+
 def ripresa_chiesta(stato):
     # con un punto di ripresa Kodi chiede "Riprendi" o "Riproduci dall'inizio" prima di avviare S4Me, e passa la risposta
-    # come quarto argomento. Ritorna i secondi scelti (0 dall'inizio), None se Kodi non ha chiesto
+    # come quarto argomento. Ritorna i secondi scelti (0 dall'inizio), None se deve chiedere S4Me
+    finestra = xbmcgui.Window(10000)
+    risposto = float(finestra.getProperty('s4me_ripresa') or 0)
+    finestra.clearProperty('s4me_ripresa')
     punto = float(((stato[2].get('resume') or {}).get('position') if stato else 0) or 0)
+    platformtools.punto_kodi = punto
     if not punto or len(sys.argv) < 4 or not sys.argv[3].startswith('resume:'):
+        return None
+    if time.time() - risposto < 60:              # ha risposto rispondi_a_kodi, non l'utente
         return None
     logger.info('Ripresa scelta in Kodi: %s, punto %d' % (sys.argv[3], punto))
     return punto if sys.argv[3] == 'resume:true' else 0

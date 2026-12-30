@@ -623,6 +623,10 @@ if __name__ == "__main__":
     monitor = AddonMonitor()
     calmo = 0
 
+    ripresa = threading.Thread(target=xbmc_videolibrary.rispondi_a_kodi)
+    ripresa.daemon = True
+    ripresa.start()
+
     # mark as stopped all downloads (if we are here, probably kodi just started)
     from specials.downloads import stop_all
     try:
