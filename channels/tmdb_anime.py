@@ -734,9 +734,13 @@ def film_pagina(item, pagina):
 # Videoteca ed episodio successivo
 
 def dalla_videoteca():
-    # nella videoteca e nei download resta la numerazione del sito, altrimenti gli episodi salvati verrebbero duplicati
-    moduli = ('videolibrary.py', 'videolibrarytools.py', 'service.py', 'downloads.py', 'autorenumber.py')
-    return any(os.path.basename(f[0]) in moduli for f in traceback.extract_stack())
+    # nella videoteca resta la numerazione del sito, altrimenti gli episodi salvati verrebbero duplicati. Nei download i
+    # numeri di TMDB servono solo per l'elenco degli episodi
+    chiamate = [(os.path.basename(f[0]), f[2]) for f in traceback.extract_stack()]
+    moduli = ['videolibrary.py', 'videolibrarytools.py', 'service.py', 'autorenumber.py']
+    if ('downloads.py', 'get_episodes') not in chiamate:
+        moduli.append('downloads.py')
+    return any(nome in moduli for nome, _ in chiamate)
 
 
 def ripresa(item):

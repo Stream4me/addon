@@ -371,7 +371,7 @@ def move_to_libray(item):
 
     if item.contentType == 'movie':
         FOLDER = FOLDER_MOVIES
-        path_title = "%s [%s]" % (item.contentTitle.strip() if item.contentTitle else item.fulltitle.strip() , item.infoLabels['IMDBNumber'])
+        path_title = "%s [%s]" % (nome_file(item.contentTitle.strip() if item.contentTitle else item.fulltitle.strip()), item.infoLabels['IMDBNumber'])
         move_path = filetools.join(config.get_videolibrary_path(), FOLDER, path_title)
 
     else:
@@ -955,6 +955,53 @@ def start_download(item):
     return ret["downloadStatus"]
 
 
+def nome_file(title):
+    # "Hot pot/Tortino" e' un titolo, non una cartella. Un nome che comincia col punto (.hack) su Windows e' nascosto e
+    # Kodi non riesce a riscriverlo
+    return re.sub(r'\s*[\\/]+\s*', ' - ', title).lstrip('. ')
+
+
+def numerato(episode):
+    # il numero sta scritto nel titolo (1x01) o il canale lo ha preso da TMDB (channels/tmdb_anime)
+    return bool(scrapertools.find_single_match(episode.title, r'[Ss]?(\d+)(?:x|_|\s+)[Ee]?[Pp]?(\d+)') or
+                episode.infoLabels['tmdb_id'] and episode.contentSeason and episode.contentEpisodeNumber)
+
+
+def da_rinumerare(episodes):
+    episodes = [i for i in episodes if i.contentType == 'episode' and i.action == 'findvideos']
+    return bool(episodes) and not numerato(episodes[0])
+
+
+def rinumera(item, episodes):
+    from platformcode import autorenumber
+    channel = __import__('channels.%s' % item.contentChannel, None, None, ["channels.%s" % item.contentChannel])
+    if not autorenumber.check(item):
+        def find_episodes():    # con questo nome il canale da l'elenco intero, senza pagine ne voci aggiunte
+            return getattr(channel, item.contentAction)(item.clone())
+        # l'elenco salvato nella voce "Scarica" e' di prima che il canale metta i numeri di TMDB
+        episodes = find_episodes() or episodes
+        if da_rinumerare(episodes):
+            # stessa finestra di "Aggiungi alla videoteca" (videolibrarytools.add_tvshow)
+            action = item.action
+            item.renumber = True
+            item.disabletmdb = bool(item.infoLabels['tmdb_id'])
+            autorenumber.start(item)
+            item.renumber = False
+            item.action = action
+
+    if autorenumber.check(item):
+        episodes = getattr(channel, item.contentAction)(item)
+
+    # finestra annullata o episodio che TMDB non conosce: resta il numero del sito
+    for episode in episodes:
+        if episode.contentType == 'episode' and not numerato(episode):
+            number = scrapertools.find_single_match(str(episode.number or ''), r'(\d+)') or \
+                scrapertools.find_single_match(re.sub(r'\[[^\]]+\]', '', episode.title), r'(\d+)')
+            episode.contentSeason = episode.contentSeason or 1
+            episode.contentEpisodeNumber = int(number or 0)
+    return episodes
+
+
 def get_episodes(item):
     info("contentAction: %s | contentChannel: %s | contentType: %s" % (item.contentAction, item.contentChannel, item.contentType))
 
@@ -981,14 +1028,8 @@ def get_episodes(item):
             episodes = getattr(channel, item.contentAction)(item)
 
     itemlist = []
-    if episodes and not scrapertools.find_single_match(episodes[0].title, r'(\d+.\d+)') and item.channel not in ['videolibrary'] and item.action != 'season':
-        from platformcode.autorenumber import select_type, renumber, check
-        # support.dbg()
-        if not check(item):
-            select_type(item)
-            return get_episodes(item)
-        else:
-            renumber(episodes, item)
+    if item.channel not in ['videolibrary'] and item.action != 'season' and da_rinumerare(episodes):
+        episodes = rinumera(item, episodes)
 
     # We get the list of episodes...
     for episode in episodes:
@@ -1023,7 +1064,7 @@ def get_episodes(item):
             if not episode.contentTitle:
                 episode.contentTitle = re.sub(r"\[[^\]]+\]|\([^\)]+\)|\d*x\d*\s*-", "", episode.title).strip()
 
-            episode.downloadFilename = filetools.validate_path(filetools.join(item.downloadFilename, "%dx%0.2d - %s" % (episode.contentSeason, episode.contentEpisodeNumber, episode.contentTitle.strip())))
+            episode.downloadFilename = filetools.validate_path(filetools.join(item.downloadFilename, "%dx%0.2d - %s" % (episode.contentSeason, episode.contentEpisodeNumber, nome_file(episode.contentTitle.strip()))))
             if season:
                 if episode.contentSeason == int(season_number):
                     itemlist.append(episode)
@@ -1060,13 +1101,16 @@ def write_json(item):
             item.__dict__.pop(name)
 
     if item.contentType == 'episode':
+        if not scrapertools.find_single_match(title, r'(\d+x\d+)') and item.contentSeason and item.contentEpisodeNumber:
+            # titolo con il solo numero (canali anime): senza la serie due anime avrebbero lo stesso file
+            title = '%s %dx%0.2d' % (item.contentSerieName or item.fulltitle, item.contentSeason, item.contentEpisodeNumber)
         naming = title + typo(item.infoLabels['IMDBNumber'], '_ []') + typo(channel, '_ []')
     else:
         naming =  item.fulltitle + typo(item.infoLabels['IMDBNumber'], '_ []') + typo(channel, '_ []')
     naming += typo(item.contentLanguage, '_ []') if item.contentLanguage else ''
     naming += typo(item.quality, '_ []') if item.quality else ''
 
-    path = filetools.join(DOWNLOAD_LIST_PATH, filetools.validate_path(naming) + ".json")
+    path = filetools.join(DOWNLOAD_LIST_PATH, filetools.validate_path(nome_file(naming)) + ".json")
     if filetools.isfile(path):
         filetools.remove(path)
 
@@ -1084,6 +1128,16 @@ def save_download(item):
     item.channel = "downloads"
     item.action = "save_download_background"
     xbmc.executebuiltin("RunPlugin(plugin://plugin.video.s4me/?" + item.tourl() + ")")
+
+
+def video_singolo(item):
+    # la funzione check dei canali anime da subito i server quando non e' una serie ma un video solo
+    try:
+        channel = __import__('channels.%s' % item.contentChannel, None, None, ['channels.%s' % item.contentChannel])
+        return any(i.action == 'play' for i in channel.check(item.clone()))
+    except Exception as e:
+        logger.error('Error in the channel %s: %s' % (item.contentChannel, e))
+        return False
 
 
 def save_download_background(item):
@@ -1120,7 +1174,16 @@ def save_download_background(item):
         elif parent.contentType == "movie":
             save_download_movie(parent)
     else:
-        if item.contentType in ["tvshow", "episode", "season"]:
+        if item.contentAction == 'check' and item.contentType == 'tvshow' and video_singolo(item):
+            # l'id TMDB cercato tra le serie non vale
+            item.contentType = 'movie'
+            for key in ['tmdb_id', 'imdb_id', 'tvdb_id', 'IMDBNumber', 'code']:
+                item.infoLabels.pop(key, None)
+            item.contentTitle = item.fulltitle
+
+        if item.contentType == 'movie' and item.contentAction == 'check' and not item.infoLabels['tmdb_id']:
+            save_download_video(item)
+        elif item.contentType in ["tvshow", "episode", "season"]:
             if ('download' in item and item.channel != 'community') or (item.channel == 'community' and config.get_setting('show_seasons',item.channel) == False):
                 heading = config.get_localized_string(70594) # <- Enter the season number
                 item.dlseason = platformtools.dialog_numeric(0, heading, '')
@@ -1149,7 +1212,7 @@ def save_download_video(item):
 
     set_movie_title(item)
 
-    item.downloadFilename = filetools.validate_path("%s [%s]" % (item.contentTitle.strip(), item.contentChannel))
+    item.downloadFilename = filetools.validate_path("%s [%s]" % (nome_file(item.contentTitle.strip()), item.contentChannel))
 
     write_json(item)
 
@@ -1173,8 +1236,8 @@ def save_download_movie(item):
 
     progreso.update(0, config.get_localized_string(60062))
 
-    item.downloadFilename = filetools.validate_path("%s [%s]" % (item.contentTitle.strip(), item.infoLabels['IMDBNumber']))
-    item.backupFilename = filetools.validate_path("%s [%s]" % (item.contentTitle.strip(), item.infoLabels['IMDBNumber']))
+    item.downloadFilename = filetools.validate_path("%s [%s]" % (nome_file(item.contentTitle.strip()), item.infoLabels['IMDBNumber']))
+    item.backupFilename = filetools.validate_path("%s [%s]" % (nome_file(item.contentTitle.strip()), item.infoLabels['IMDBNumber']))
 
     write_json(item)
 
@@ -1206,7 +1269,7 @@ def save_download_tvshow(item):
         if not item.contentSerieName: item.contentSerieName = item.fulltitle
 
         if item.strm_path: item.downloadFilename = filetools.validate_path(item.strm_path.split(os.sep)[-2])
-        else: item.downloadFilename = filetools.validate_path("%s [%s]" % (item.contentSerieName, item.infoLabels['IMDBNumber']))
+        else: item.downloadFilename = filetools.validate_path("%s [%s]" % (nome_file(item.contentSerieName), item.infoLabels['IMDBNumber']))
 
         if config.get_setting("lowerize_title", "videolibrary"):
             item.downloadFilename = item.downloadFilename.lower()

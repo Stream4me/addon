@@ -266,7 +266,16 @@ def check(item):
     else:
         item.contentType = 'tvshow'
     item.data = data
-    return episodios(item)
+    itemlist = episodios(item)
+    video = [it for it in itemlist if it.action == 'findvideos']
+    if item.contentType == 'movie' and len(video) == 1 and not support.stackCheck(['add_tvshow']):
+        # un solo video: si aprono subito i server, con le voci per scaricare e aggiungere alla videoteca
+        video = video[0]
+        video.contentTitle = item.contentTitle or item.fulltitle
+        for chiave in ('url', 'number', 'resume_id', 'infoLabels'):
+            setattr(item, chiave, getattr(video, chiave))
+        return findvideos(video)
+    return itemlist
 
 
 def findvideos(item):
@@ -309,7 +318,7 @@ def findvideos(item):
                 server='directo',
                 server_id='serverstock'))
 
-    return itemlist
+    return support.server(item, itemlist=itemlist, referer=False)
 
 
 def play(item):
