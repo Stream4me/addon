@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 
-import base64, json, re, threading, time, traceback, uuid
+import base64, json, re, select, socket, threading, time, traceback, uuid
 import urllib.parse
 
 from core import httptools
@@ -48,16 +48,24 @@ _STOP = {'thread': None}  # invio dello stop al sito ancora in corso
 _REFRESH_LOCK = threading.Lock()
 _SESSION = [None]
 
-# Scaricamento anticipato: mentre Kodi guarda un pezzo del video se ne preparano i successivi, alcuni
-# alla volta. Con un server lento a rispondere a ogni richiesta il video non resta senza scorta.
+# Scaricamento anticipato: mentre Kodi guarda un pezzo del video se ne preparano i successivi, alcuni alla volta.
+# Il server da' circa 250 KB al secondo a ogni collegamento, 1 MB in tutto: un pezzo da 6 secondi di video ne impiega
+# 9 ad arrivare. Durante la visione va bene cosi'. All'avvio e dopo un salto, quando Kodi e' fermo ad aspettare, i
+# primi pezzi si scaricano invece uno per volta in piu' parti insieme e gli altri lasciano libera la linea. Solo quei
+# pezzi: troppe richieste mettono in difficolta' il server, che smette di rispondere.
 ANTICIPO = 6           # pezzi preparati oltre quello chiesto da Kodi, per ciascuna playlist
+INDIETRO = 3           # pezzi gia' visti tenuti pronti, per tornare indietro subito
 PARALLELI = 4          # scaricamenti anticipati contemporanei
+PARTI = 4              # parti di un pezzo urgente scaricate insieme
+URGENTI = 4            # pezzi urgenti dopo un salto: a Kodi ne servono 3 o 4 per ripartire
+DA_SOLO = 3.5          # secondi in cui un pezzo urgente ha per se' tutta la velocita' del server
+RIPETI = 4             # secondi senza dati dopo i quali si apre una seconda richiesta: a volte la prima resta appesa
 ATTESA_PEZZO = 16      # secondi di attesa di un pezzo in arrivo (Kodi rinuncia dopo 20)
 _SEQ = {}              # path del pezzo -> (path della playlist, posizione)
 _ORDINE = {}           # path della playlist -> path dei pezzi in ordine
 _ANT_LOCK = threading.Lock()
 _ANT_SEGNALE = threading.Condition(_ANT_LOCK)
-_ANT = {'cache': {}, 'in_corso': {}, 'coda': [], 'pos': {}, 'pronti': 0, 'attesi': 0}
+_ANT = {'cache': {}, 'in_corso': {}, 'coda': [], 'pos': {}, 'salto': {}, 'ultimo': {}, 'aspettati': {}, 'peso': 0, 'pronti': 0, 'attesi': 0}
 
 
 def _sessione():
@@ -66,6 +74,7 @@ def _sessione():
         s = requests.Session()
         s.headers.update(PLAY_HEADERS)
         s.headers['Accept-Encoding'] = 'identity'
+        s.mount('https://', requests.adapters.HTTPAdapter(pool_maxsize=PARALLELI * PARTI + 4))
         _SESSION[0] = s
     return _SESSION[0]
 
@@ -267,10 +276,21 @@ def _riscrivi_m3u8(text, req_path, query):
     return '\n'.join(out) + '\n'
 
 
-def _nella_finestra(percorso):
+def _nella_finestra(percorso, indietro=0):
     pl, i = _SEQ.get(percorso, (None, -1))
     pos = _ANT['pos'].get(pl)
-    return pos is not None and pos <= i <= pos + ANTICIPO
+    return pos is not None and pos - indietro <= i <= pos + ANTICIPO
+
+
+def _urgente(percorso):
+    pl, i = _SEQ.get(percorso, (None, -1))
+    salto = _ANT['salto'].get(pl)
+    return salto is not None and salto <= i < salto + URGENTI
+
+
+def _distanza(percorso):
+    pl, i = _SEQ.get(percorso, (None, 0))
+    return i - _ANT['pos'].get(pl, 0)
 
 
 def _remoto(percorso):
@@ -288,66 +308,271 @@ def _da_rinnovare(stato):
                                    and time.time() - _PROXY['rinnovo'] > REFRESH_GRACE)
 
 
-def _scarica_pezzo(percorso):
-    url = _remoto(percorso)
-    r = _sessione().get(url, timeout=TIMEOUT_SEGMENTI)
-    if _da_rinnovare(r.status_code) and _PROXY.get('embed_url') and time.time() - _PROXY['t0'] > REFRESH_GRACE:
-        if _refresh_token():
-            url = _remoto(percorso)
-            r = _sessione().get(url, timeout=TIMEOUT_SEGMENTI)
-    if r.status_code != 200:
-        raise IOError('HTTP %d' % r.status_code)
-    return r.content, r.headers.get('Content-Type') or 'video/mp2t'
+class _NonServe(Exception):
+    pass
+
+
+class _Arrivo(threading.Event):
+    """Un pezzo in arrivo: si puo' gia' mandare a Kodi quello che c'e', senza aspettare la fine."""
+    def __init__(self, diviso):
+        super(_Arrivo, self).__init__()
+        self.diviso = diviso
+        self.rifare = False     # da chiedere di nuovo, in piu' parti
+        self.inizio = time.time()
+        self.peso = 0
+        self.lato = 0
+        self.tipo = 'video/mp2t'
+        self.parti = [bytearray() for _ in range(PARTI)]
+
+    def aggiungi(self, i, da, dati):
+        # due richieste uguali possono riempire la stessa parte: conta la piu' avanti
+        parte = self.parti[i]
+        if da <= len(parte) < da + len(dati):
+            parte += dati[len(parte) - da:]
+
+    def leggi(self, da):
+        i = min(da // self.lato, PARTI - 1)
+        inizio = da - i * self.lato
+        return bytes(self.parti[i][inizio:inizio + 65536])
+
+
+def _leggi_parte(r, serve, arrivata):
+    """Il contenuto di una risposta, abbandonata appena il pezzo non serve piu' (salto nel video, stop)."""
+    try:
+        parti = []
+        letti = 0
+        for parte in r.iter_content(32768):
+            arrivata(letti, parte)
+            letti += len(parte)
+            parti.append(parte)
+            if not serve():
+                raise _NonServe()
+        dati = b''.join(parti)
+        attesi = r.headers.get('Content-Length')
+        if attesi and len(dati) != int(attesi):
+            raise IOError('parte incompleta')
+        return dati
+    finally:
+        r.close()
+
+
+def _prendi(percorso, intervallo, serve, arrivo, i):
+    """Una richiesta al server: (codice, contenuto, tipo, peso del pezzo intero). Se per un po' non arriva niente
+    se ne apre una seconda uguale e vale la prima che finisce."""
+    esito = {'risposta': None, 'errore': None, 'aperte': 0, 'ultimo': time.time()}
+    cambio = threading.Condition()
+
+    def ancora():
+        esito['ultimo'] = time.time()
+        return esito['risposta'] is None and serve()
+
+    def richiesta():
+        risposta, errore = None, None
+        try:
+            r = _sessione().get(_remoto(percorso), headers={'Range': intervallo},
+                                timeout=TIMEOUT_SEGMENTI, stream=True)
+            if r.status_code in (200, 206):
+                peso = (r.headers.get('Content-Range') or '').rpartition('/')[2]
+                peso = int(peso) if peso.isdigit() else 0
+                tipo = r.headers.get('Content-Type') or 'video/mp2t'
+                if r.status_code == 206 and peso:
+                    arrivo.tipo, arrivo.peso = tipo, peso
+                    arrivata = lambda da, dati: arrivo.aggiungi(i, da, dati)
+                else:
+                    arrivata = lambda da, dati: None
+                risposta = (r.status_code, _leggi_parte(r, ancora, arrivata), tipo, peso)
+            else:
+                r.close()
+                risposta = (r.status_code, b'', '', 0)
+        except Exception as e:
+            errore = e
+        with cambio:
+            esito['aperte'] -= 1
+            if errore is not None:
+                esito['errore'] = errore
+            elif esito['risposta'] is None:
+                esito['risposta'] = risposta
+            cambio.notify_all()
+
+    fatte = 0
+    with cambio:
+        while esito['risposta'] is None and serve():
+            if fatte < 2 and (not esito['aperte'] or time.time() - esito['ultimo'] > RIPETI):
+                fatte += 1
+                esito['aperte'] += 1
+                esito['ultimo'] = time.time()
+                threading.Thread(target=richiesta, daemon=True).start()
+            elif not esito['aperte']:
+                break
+            cambio.wait(0.2)
+    if esito['risposta'] is not None:
+        return esito['risposta']
+    if not serve():
+        raise _NonServe()
+    raise esito['errore'] or IOError('nessuna risposta')
+
+
+def _scarica_pezzo(percorso, serve, arrivo):
+    """Il pezzo intero e il suo tipo, chiesto al server in una volta o in PARTI richieste contemporanee."""
+    if arrivo.diviso:
+        lato = arrivo.lato = (_ANT['peso'] or 2400 * 1024) // PARTI + 1
+        intervalli = ['bytes=%d-%s' % (lato * i, lato * (i + 1) - 1 if i < PARTI - 1 else '') for i in range(PARTI)]
+    else:
+        arrivo.lato = 1 << 40
+        intervalli = ['bytes=0-']
+
+    def insieme():
+        esiti = [None] * len(intervalli)
+
+        def una(i):
+            try:
+                esiti[i] = _prendi(percorso, intervalli[i], serve, arrivo, i)
+            except Exception as e:
+                esiti[i] = e
+        fili = [threading.Thread(target=una, args=(i,), daemon=True) for i in range(1, len(intervalli))]
+        for f in fili:
+            f.start()
+        una(0)
+        for f in fili:
+            f.join()
+        for e in esiti:
+            if isinstance(e, Exception):
+                raise e
+        return esiti
+
+    esiti = insieme()
+    if _da_rinnovare(esiti[0][0]) and _PROXY.get('embed_url') and time.time() - _PROXY['t0'] > REFRESH_GRACE \
+            and _refresh_token():
+        esiti = insieme()
+    for codice, dati, tipo, peso in esiti:
+        if codice == 200:
+            _ANT['peso'] = len(dati)
+            return dati, tipo
+    codice, dati, tipo, peso = esiti[0]
+    if codice != 206:
+        raise IOError('HTTP %d' % codice)
+    # 416: il pezzo e' piu' corto del previsto e quella parte non esiste
+    if any(e[0] not in (206, 416) for e in esiti):
+        raise IOError('parti non accettate')
+    dati = b''.join(e[1] for e in esiti)
+    if len(dati) != peso:
+        raise IOError('pezzo incompleto')
+    _ANT['peso'] = peso
+    return dati, tipo
 
 
 def _lavoratore(srv):
+    def serve(percorso, arrivo):
+        if _PROXY['server'] is not srv or arrivo.rifare:
+            return False
+        # un pezzo che Kodi sta aspettando serve sempre, anche se nel frattempo ne ha chiesto un altro
+        return bool(_ANT['aspettati'].get(percorso)) or \
+            (_nella_finestra(percorso) and (arrivo.diviso or not urgenze()))
+
+    def urgenze(recenti=False):
+        return any(e.diviso and (_ANT['aspettati'].get(c) or _nella_finestra(c)) and
+                   not (recenti and time.time() - e.inizio > DA_SOLO) for c, e in list(_ANT['in_corso'].items()))
+
     while True:
         with _ANT_LOCK:
             while _PROXY['server'] is srv and not _ANT['coda']:
                 _ANT_SEGNALE.wait(5)
+        # dopo un salto Kodi chiede due pezzi quasi insieme, a volte prima il secondo: si parte da quello da guardare
+        time.sleep(0.03)
+        with _ANT_LOCK:
             if _PROXY['server'] is not srv:
                 return
-            percorso = _ANT['coda'].pop(0)
-            if percorso in _ANT['cache'] or percorso in _ANT['in_corso'] or not _nella_finestra(percorso):
+            if not _ANT['coda']:
                 continue
-            evento = _ANT['in_corso'][percorso] = threading.Event()
-        pezzo = None
+            # prima quello che Kodi aspetta, poi i piu' vicini
+            _ANT['coda'].sort(key=lambda c: (not _ANT['aspettati'].get(c), _distanza(c)))
+            percorso = _ANT['coda'][0]
+            atteso = bool(_ANT['aspettati'].get(percorso))
+            urgente = _urgente(percorso)
+            # se il server tarda, un altro pezzo urgente parte lo stesso
+            if urgenze(recenti=True) if urgente or atteso else urgenze():
+                _ANT_SEGNALE.wait(0.2)
+                continue
+            _ANT['coda'].pop(0)
+            if percorso in _ANT['cache'] or percorso in _ANT['in_corso'] or \
+                    not (atteso or _nella_finestra(percorso)):
+                continue
+            evento = _ANT['in_corso'][percorso] = _Arrivo(urgente)
+        pezzo, interrotto = None, False
         try:
-            pezzo = _scarica_pezzo(percorso)
+            pezzo = _scarica_pezzo(percorso, lambda: serve(percorso, evento), evento)
+        except _NonServe:
+            interrotto = True
         except Exception as e:
             logger.debug('vidxgo anticipo: %s non scaricato: %s' % (percorso[-40:], str(e)[:100]))
         with _ANT_LOCK:
-            if pezzo is not None and _PROXY['server'] is srv and _nella_finestra(percorso):
-                _ANT['cache'][percorso] = pezzo
-            _ANT['in_corso'].pop(percorso, None)
+            if _ANT['in_corso'].get(percorso) is evento:
+                del _ANT['in_corso'][percorso]
+                if pezzo is not None:
+                    _ANT['cache'][percorso] = pezzo
+                elif interrotto and percorso not in _ANT['coda'] and \
+                        (_ANT['aspettati'].get(percorso) or _nella_finestra(percorso)):
+                    _ANT['coda'].append(percorso)
+            _ANT_SEGNALE.notify_all()
         evento.set()
 
 
-def _pezzo_anticipato(percorso):
-    """Il pezzo gia' pronto (o in arrivo) e prenotazione dei successivi; None se va scaricato come sempre."""
+def _pezzo_anticipato(percorso, collegato, manda):
+    """Il pezzo gia' pronto o in arrivo, e prenotazione dei successivi; None se va scaricato come sempre.
+    collegato: dice se Kodi aspetta ancora la risposta (dopo un salto chiude il collegamento).
+    manda: consegna a Kodi un pezzo mentre arriva; in quel caso si restituisce True."""
     with _ANT_LOCK:
         if percorso not in _SEQ:
             return None
         pl, i = _SEQ[percorso]
-        _ANT['pos'][pl] = i
-        ordine = _ORDINE.get(pl, [])
+        # insieme al pezzo da guardare Kodi chiede gia' quello dopo: la posizione resta sul primo
+        if not (_ANT['pos'].get(pl) == i - 1 and _ANT['aspettati'].get(_ORDINE[pl][i - 1])):
+            _ANT['pos'][pl] = i
+        pos = _ANT['pos'][pl]
+        ultimo = _ANT['ultimo'].get(pl, -9)
+        _ANT['ultimo'][pl] = i
+        if percorso not in _ANT['cache'] and not ultimo <= i <= ultimo + 2:
+            _ANT['salto'][pl] = i    # avvio o salto nel video
         for chiave in list(_ANT['cache']):
-            if _SEQ.get(chiave, (None,))[0] == pl and not _nella_finestra(chiave) and chiave != percorso:
+            if _SEQ.get(chiave, (None,))[0] == pl and not _nella_finestra(chiave, INDIETRO) and chiave != percorso:
                 del _ANT['cache'][chiave]
-        _ANT['coda'] = [c for c in _ANT['coda'] if _nella_finestra(c)]
-        for successivo in ordine[i + 1:i + 1 + ANTICIPO]:
-            if successivo not in _ANT['cache'] and successivo not in _ANT['in_corso'] and successivo not in _ANT['coda']:
-                _ANT['coda'].append(successivo)
+        _ANT['coda'] = [c for c in _ANT['coda'] if _nella_finestra(c) or _ANT['aspettati'].get(c)]
+        for altro in [percorso] + _ORDINE.get(pl, [])[pos + 1:pos + 1 + ANTICIPO]:
+            if altro not in _ANT['cache'] and altro not in _ANT['in_corso'] and altro not in _ANT['coda']:
+                _ANT['coda'].append(altro)
+        pezzo = _ANT['cache'].get(percorso)
+        if pezzo is None:
+            _ANT['aspettati'][percorso] = _ANT['aspettati'].get(percorso, 0) + 1
+        for chiave, arrivo in _ANT['in_corso'].items():
+            if _urgente(chiave) and not arrivo.diviso and len(arrivo.parti[0]) * 2 < (arrivo.peso or 1):
+                arrivo.rifare = True
         _ANT_SEGNALE.notify_all()
-        pezzo = _ANT['cache'].pop(percorso, None)
-        evento = _ANT['in_corso'].get(percorso)
     if pezzo is not None:
         _ANT['pronti'] += 1
         return pezzo
     _ANT['attesi'] += 1
-    if evento is not None and evento.wait(ATTESA_PEZZO):
+    fine = time.time() + ATTESA_PEZZO
+    try:
+        while time.time() < fine and _PROXY['server'] is not None and collegato():
+            with _ANT_LOCK:
+                pezzo = _ANT['cache'].get(percorso)
+                evento = _ANT['in_corso'].get(percorso)
+                if pezzo is None and evento is None and percorso not in _ANT['coda']:
+                    return None    # scaricamento non riuscito
+            if pezzo is not None:
+                return pezzo
+            if evento is not None and not evento.rifare and evento.peso and evento.parti[0]:
+                manda(evento)
+                return True
+            if evento is not None:
+                evento.wait(0.05)
+            else:
+                time.sleep(0.05)
+    finally:
         with _ANT_LOCK:
-            return _ANT['cache'].pop(percorso, None)
+            n = _ANT['aspettati'].pop(percorso, 1) - 1
+            if n > 0:
+                _ANT['aspettati'][percorso] = n
     return None
 
 
@@ -355,7 +580,7 @@ def _azzera_anticipo():
     with _ANT_LOCK:
         if _ANT['pronti'] or _ANT['attesi']:
             logger.info('vidxgo anticipo: pezzi pronti %d, con attesa %d' % (_ANT['pronti'], _ANT['attesi']))
-        _ANT.update(cache={}, in_corso={}, coda=[], pos={}, pronti=0, attesi=0)
+        _ANT.update(cache={}, in_corso={}, coda=[], pos={}, salto={}, ultimo={}, aspettati={}, peso=0, pronti=0, attesi=0)
         _SEQ.clear()
         _ORDINE.clear()
         _ANT_SEGNALE.notify_all()
@@ -388,6 +613,38 @@ def _start_proxy():
                     r = _sessione().get(url, headers=headers, timeout=rt, stream=True)
             return r
 
+        def _collegato(self):
+            # Kodi non manda altro mentre aspetta la risposta: se il collegamento e' leggibile e vuoto l'ha chiuso
+            try:
+                return not select.select([self.connection], [], [], 0)[0] or bool(self.connection.recv(1, socket.MSG_PEEK))
+            except Exception:
+                return False
+
+        def _manda(self, arrivo):
+            # a Kodi il pezzo mentre arriva dal server
+            try:
+                self.send_response(200)
+                self.send_header('Content-Type', arrivo.tipo)
+                self.send_header('Content-Length', str(arrivo.peso))
+                self.end_headers()
+                mandati, ultimo = 0, time.time()
+                while mandati < arrivo.peso:
+                    finito = arrivo.is_set()
+                    dati = arrivo.leggi(mandati)
+                    if dati:
+                        self.wfile.write(dati)
+                        mandati += len(dati)
+                        ultimo = time.time()
+                    elif finito or time.time() - ultimo > ATTESA_PEZZO or not self._collegato():
+                        break
+                    else:
+                        time.sleep(0.02)
+                if mandati < arrivo.peso:
+                    # scaricamento interrotto: il collegamento si chiude, Kodi non deve credere di avere tutto
+                    self.close_connection = True
+            except (ConnectionResetError, BrokenPipeError, ConnectionAbortedError):
+                self.close_connection = True
+
         def _invia_playlist(self, codice, ct, corpo, con_corpo):
             self.send_response(codice)
             self.send_header('Content-Type', ct or 'application/vnd.apple.mpegurl')
@@ -412,12 +669,17 @@ def _start_proxy():
                         pass
                     return
             if not playlist and con_corpo and self.headers.get('Range') in (None, 'bytes=0-'):
-                pezzo = _pezzo_anticipato(path)
+                pezzo = _pezzo_anticipato(path, self._collegato, self._manda)
+                if pezzo is True:
+                    return
                 if pezzo is not None:
                     try:
                         self._invia_playlist(200, pezzo[1], pezzo[0], True)
                     except (ConnectionResetError, BrokenPipeError, ConnectionAbortedError):
                         pass
+                    return
+                if not self._collegato():
+                    self.close_connection = True
                     return
             url = _remoto(path)
             h = {'Range': self.headers['Range']} if self.headers.get('Range') and not playlist else {}
