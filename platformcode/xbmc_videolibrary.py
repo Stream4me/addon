@@ -1200,6 +1200,14 @@ def stato_kodi(item):
         return None
 
 
+def _di_s4me(file):
+    # vero se e' un file della videoteca di S4Me
+    file = file.replace('\\', '/').lower()
+    return file.endswith('.strm') and file.startswith(tuple(
+        x.replace('\\', '/').rstrip('/').lower() + '/'
+        for x in (config.get_videolibrary_path(), config.get_videolibrary_config_path())))
+
+
 def _domanda_ripresa_s4me():
     # vero se la finestra aperta e' la domanda di Kodi "Riprendi" / "Riproduci dall'inizio" (due voci, il menu contestuale
     # ne ha sempre di piu) e il titolo e' della videoteca di S4Me
@@ -1208,16 +1216,9 @@ def _domanda_ripresa_s4me():
     prima, seconda, terza = [xbmc.getInfoLabel('Control.GetLabel(%d)' % x) for x in (1001, 1002, 1003)]
     if terza or not seconda or seconda != xbmc.getLocalizedString(12021):
         return False
-    basi = tuple(x.replace('\\', '/').rstrip('/').lower() + '/'
-                 for x in (config.get_videolibrary_path(), config.get_videolibrary_config_path()))
-
-    def di_s4me(file):
-        file = file.replace('\\', '/').lower()
-        return file.endswith('.strm') and file.startswith(basi)
-
     file = xbmc.getInfoLabel('ListItem.FileNameAndPath')
     if file:
-        return di_s4me(file)
+        return _di_s4me(file)
     # dalla Home il titolo non si legge: si cerca nella libreria quello con il punto scritto nella domanda
     trovati = []
     for cerca, lista in (('VideoLibrary.GetMovies', 'movies'), ('VideoLibrary.GetEpisodes', 'episodes')):
@@ -1228,26 +1229,110 @@ def _domanda_ripresa_s4me():
             punto = int((voce.get('resume') or {}).get('position') or 0)
             if '%02d:%02d:%02d' % (punto // 3600, punto // 60 % 60, punto % 60) in prima:
                 trovati.append(voce['file'])
-    return bool(trovati) and all(di_s4me(x) for x in trovati)
+    return bool(trovati) and all(_di_s4me(x) for x in trovati)
+
+
+class _AzioneKodi(object):
+    # azioni predefinite di Kodi per la selezione e per la riproduzione: con "Riprendi" Kodi non fa la sua domanda.
+    # Valgono per tutti i video, quindi si tengono cosi solo mentre e' selezionato un titolo della videoteca di S4Me con un
+    # punto di ripresa. Si cambiano solo se l'utente ha lasciato "Riproduci"
+    AZIONI = ('myvideos.selectaction', 'myvideos.playaction')      # la seconda c'e' da Kodi 21
+    RIPRODUCI, RIPRENDI = 1, 2
+
+    def __init__(self):
+        self.finestra = xbmcgui.Window(10000)
+        self.cambiate = []
+        self.attiva = False
+        self.annotate = ''
+        self.nota = os.path.join(config.get_data_path(), 'azione_kodi.txt')
+        self.finestra.clearProperty('s4me_azione')
+        if filetools.exists(self.nota):          # Kodi ha salvato le azioni mentre erano cambiate
+            for azione in filetools.read(self.nota).split():
+                if azione in self.AZIONI and self._leggi(azione) == self.RIPRENDI:
+                    self._scrivi(azione, self.RIPRODUCI)
+                    logger.info('Azione predefinita di Kodi rimessa a posto: ' + azione)
+            filetools.remove(self.nota)
+
+    def _leggi(self, azione):
+        dati = get_data({"jsonrpc": "2.0", "method": "Settings.GetSettingValue", "id": 1, "params": {"setting": azione}})
+        return (dati.get('result') or {}).get('value')
+
+    def _scrivi(self, azione, valore):
+        get_data({"jsonrpc": "2.0", "method": "Settings.SetSettingValue", "id": 1,
+                  "params": {"setting": azione, "value": valore}})
+
+    def _annota(self, azioni):
+        # azioni da rimettere a posto al prossimo avvio, se Kodi le salva cambiate
+        testo = ' '.join(azioni)
+        if testo == self.annotate:
+            return
+        self.annotate = testo
+        if testo:
+            filetools.write(self.nota, testo)
+        elif filetools.exists(self.nota):
+            filetools.remove(self.nota)
+
+    def tieni(self):
+        if self.attiva:
+            return
+        self.attiva = True
+        self.cambiate = [x for x in self.AZIONI if self._leggi(x) == self.RIPRODUCI]
+        self._annota(self.cambiate)
+        if not self.cambiate:
+            return
+        for azione in self.cambiate:
+            self._scrivi(azione, self.RIPRENDI)
+        self.finestra.setProperty('s4me_azione', 'attiva')
+
+    def lascia(self, scelta_utente=False):
+        # scelta_utente: si e' aperto il menu contestuale, "Riprendi" e "Riproduci dall'inizio" vanno rispettati
+        self.attiva = False
+        if self.cambiate:
+            for azione in self.cambiate:
+                self._scrivi(azione, self.RIPRODUCI)
+            self.cambiate = []
+            self.finestra.setProperty('s4me_azione', str(time.time()))
+        if scelta_utente:
+            self.finestra.clearProperty('s4me_azione')
+
+    def chiudi(self):
+        # Kodi salva le impostazioni prima di fermare il servizio: la nota resta, tranne per cio che ha scelto l'utente
+        self.lascia()
+        self._annota([x for x in self.annotate.split() if self._leggi(x) != self.RIPRENDI])
 
 
 def rispondi_a_kodi():
     # il punto di ripresa nella libreria di Kodi serve per "In corso" e per la percentuale vista, ma fa comparire anche la
-    # domanda di Kodi, che resta aperta finche non si risponde. Per la videoteca di S4Me si risponde da soli: chiede S4Me,
-    # con la finestra che dopo 10 secondi parte dall'inizio. Gira nel servizio
+    # domanda di Kodi. Per la videoteca di S4Me chiede S4Me, con la finestra che dopo 10 secondi parte dall'inizio: qui si
+    # evita quella di Kodi e, se si apre lo stesso, si risponde da soli. Gira nel servizio
     monitor = xbmc.Monitor()
     finestra = xbmcgui.Window(10000)
+    azione = _AzioneKodi()
+    menu = 0
     while not monitor.waitForAbort(0.1):
-        if not xbmc.getCondVisibility('Window.IsActive(contextmenu)'):
-            continue
         try:
-            if config.get_setting('videolibrary_kodi') and _domanda_ripresa_s4me():
-                finestra.setProperty('s4me_ripresa', str(time.time()))
-                xbmc.executebuiltin('SendClick(10106,1002)')
+            if xbmc.getCondVisibility('Window.IsActive(contextmenu)'):
+                domanda = config.get_setting('videolibrary_kodi') and _domanda_ripresa_s4me()
+                if domanda:
+                    logger.info('Domanda di Kodi sulla ripresa chiusa da S4Me')
+                    finestra.setProperty('s4me_ripresa', str(time.time()))
+                    xbmc.executebuiltin('SendClick(10106,1002)')
+                else:
+                    azione.lascia(scelta_utente=True)
+                while xbmc.getCondVisibility('Window.IsActive(contextmenu)') and not monitor.waitForAbort(0.1):
+                    pass
+                if not domanda:
+                    menu = time.time()
+            elif time.time() - menu < 10:        # la scelta del menu contestuale deve arrivare a S4Me
+                continue
+            elif xbmc.getCondVisibility('ListItem.IsResumable') and _di_s4me(xbmc.getInfoLabel('ListItem.FileNameAndPath')) \
+                    and config.get_setting('videolibrary_kodi'):
+                azione.tieni()
+            else:
+                azione.lascia()
         except Exception:
             logger.error(traceback.format_exc())
-        while xbmc.getCondVisibility('Window.IsActive(contextmenu)') and not monitor.waitForAbort(0.1):
-            pass
+    azione.chiudi()
 
 
 def ripresa_chiesta(stato):
@@ -1256,12 +1341,15 @@ def ripresa_chiesta(stato):
     finestra = xbmcgui.Window(10000)
     risposto = float(finestra.getProperty('s4me_ripresa') or 0)
     finestra.clearProperty('s4me_ripresa')
+    azione = finestra.getProperty('s4me_azione')
     punto = float(((stato[2].get('resume') or {}).get('position') if stato else 0) or 0)
     platformtools.punto_kodi = punto
     if not punto or len(sys.argv) < 4 or not sys.argv[3].startswith('resume:'):
         return None
     if time.time() - risposto < 60:              # ha risposto rispondi_a_kodi, non l'utente
         return None
+    if sys.argv[3] == 'resume:true' and azione and (azione == 'attiva' or time.time() - float(azione) < 60):
+        return None                              # Kodi non ha chiesto nulla, vedi _AzioneKodi
     logger.info('Ripresa scelta in Kodi: %s, punto %d' % (sys.argv[3], punto))
     return punto if sys.argv[3] == 'resume:true' else 0
 

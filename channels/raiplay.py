@@ -33,7 +33,7 @@ def mainlist(item):
             ('Teen {bold}', ['/teen', 'menu', '/tipologia/teen/index.json']),
             ('Musica e Teatro {bold}', ['/musica-e-teatro', 'menu', '/tipologia/musica-e-teatro/index.json']),
             ('Teche Rai {bold storia}', ['/techerai', 'menu', '/tipologia/techerai/index.json']),
-            ('Learning {bold}', ['/learning', 'menu', '/tipologia/learning/index.json']),
+            ('Learning {bold}', ['/scuola-e-learning', 'menu', '/tipologia/scuola-e-learning/index.json']),
             ('Rai Italy{bold tv}', ['/raiitaly', 'menu', '/tipologia/raiitaly/index.json'])
            ]
 

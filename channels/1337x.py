@@ -142,6 +142,10 @@ def peliculas(item):
         seed = re.search(r' \[COLOR \w+\]\[(\d+) SEEDS\]\[/COLOR\]', it.title)
         if seed:
             it.title = it.title.replace(seed.group(0), '').replace('[/B]', '[/B]' + thepiratebay._seeds(int(seed.group(1))), 1)
+        # la ricerca mista di TMDB non guarda l'anno: The Batman 2022 diventava la serie omonima
+        if it.contentType == 'undefined' and it.infoLabels['year'] and not it.infoLabels['season'] and not it.infoLabels['episode'] \
+                and not re.search(r'(?i)seri[ea]s?\b|season|stagion|complet|episod', it.url):
+            it.contentType = 'movie'
         return it
 
     if (item.args == 'search' or item.contentType != 'movie') and not support.stackCheck(['get_channel_results']):

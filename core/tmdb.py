@@ -947,7 +947,9 @@ class Tmdb(object):
                                 results = [r]
                                 break
                     if len(results) > 1:
-                        results.sort(key=lambda r: algorithims.trigram(text_simple, r.get('name', '') if r.get('media_type') == 'tv' else r.get('title', '')), reverse=True)
+                        # anche qui il titolo originale: The Office americana su TMDB si chiama The Office (US)
+                        results.sort(key=lambda r: max(algorithims.trigram(text_simple, r.get('name') or r.get('title') or ''),
+                                                       algorithims.trigram(text_simple, r.get('original_name') or r.get('original_title') or '')), reverse=True)
                 else:
                     # conta anche il titolo originale: con The Odyssey il film giusto in italiano si chiama Odissea
                     nome = 'name' if self.search_type == 'tv' else 'title'

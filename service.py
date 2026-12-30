@@ -549,6 +549,11 @@ if __name__ == "__main__":
     except Exception:
         logger.error(traceback.format_exc())
 
+    # subito: nella Home si puo gia scegliere un titolo da riprendere
+    ripresa = threading.Thread(target=xbmc_videolibrary.rispondi_a_kodi)
+    ripresa.daemon = True
+    ripresa.start()
+
     # impostazione nascosta: la cartella di FlareSolverr nelle impostazioni si vede solo dove si puo scaricare
     try:
         from core import flaresolverr_pc
@@ -622,10 +627,6 @@ if __name__ == "__main__":
 
     monitor = AddonMonitor()
     calmo = 0
-
-    ripresa = threading.Thread(target=xbmc_videolibrary.rispondi_a_kodi)
-    ripresa.daemon = True
-    ripresa.start()
 
     # mark as stopped all downloads (if we are here, probably kodi just started)
     from specials.downloads import stop_all

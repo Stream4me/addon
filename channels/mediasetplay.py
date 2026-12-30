@@ -252,7 +252,24 @@ def peliculas(item):
     for it in items:
         if not 'MediasetPlay_ANY' in it.get('mediasetprogram$channelsRights', ['MediasetPlay_ANY']):
             continue
-        
+
+        if not it.get('title'):
+            # nella ricerca il nome di un canale TV da' il collegamento alla sua diretta, il resto sono pagine del sito
+            diretta = it.get('cardLink') or {}
+            if diretta.get('referenceType') == 'live' and diretta.get('referenceId') and it.get('cardTitle'):
+                itemlist.append(item.clone(
+                    title=support.typo(it['cardTitle'], 'bold') + support.typo('Diretta', '_ [] color std'),
+                    fulltitle=it['cardTitle'],
+                    contentTitle='',
+                    contentType='undefined',
+                    callSign=diretta['referenceId'],
+                    url=diretta.get('value', ''),
+                    action='findvideos',
+                    disable_videolibrary=True,
+                    forcethumb=True
+                ))
+            continue
+
         thumb = ''
         fanart = ''
         

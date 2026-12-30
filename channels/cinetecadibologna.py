@@ -15,8 +15,7 @@ def mainlist(item):
     film = ['/video/alfabetico_completo',
             ('Anni',['/video/epoche', 'menu']),
             ('Registi',['/video/registi', 'menu']),
-            ('Attori',['/video/attori', 'menu']),
-            ('Percorsi Tematici',['/video/percorsi','menu'])]
+            ('Attori',['/video/attori', 'menu'])]
     return locals()
 
 
@@ -25,11 +24,13 @@ def menu(item):
     action = 'peliculas'
     if 'epoche' in item.url:
         patronMenu =r'<li>\s*<a href="(?P<url>[^"]+)">(?P<title>[^>]+)<'
-    elif 'percorsi' in item.url:
-        patron = r'<div class="cover_percorso">\s*<a href="(?P<url>[^"]+)">\s*<img src="(?P<thumb>[^"]+)"[^>]+>\s*[^>]+>(?P<title>.*?)<'
     else:
         patron = r'<h2>\s*<a href="(?P<url>[^,"]+),[^"]+"\s*>(?P<title>[^<]+)<'
         patronNext = r'<div class="dx">\s*<a href="(.*?)">pagina suc'
+
+    def itemHook(item):
+        item.url = item.url.replace(' ', '%20')
+        return item
     return locals()
 
 
@@ -55,8 +56,7 @@ def peliculas(item):
         patron = r'<img src="(?P<thumb>[^"]+)"[^>]+>\s*[^>]+>\s*<div[^>]+>\s*<div[^>]+>[^>]+>\s*<a href="(?P<url>[^"]+)"[^>]+>(?:\[)?(?P<title>[^\]<]+)(?:\]|<)'
     else:
         if 'type_ALL' in item.url: patronBlock = r'Video:(?P<block>.*?)(?:<div class=""|<!--)'
-        elif not 'NomePersona' in item.url: patronBlock = r'<h3>Film</h3>(?P<block>.*?)<div class="list_wrapper'
-        patron = r'<a href="(?P<url>[^"]+)"\s*class="[^"]+"\s*title="(?:\[)?(?P<title>[^\]"]+)(?:\])?"\s*rel="(?P<thumb>[^"]+)"'
+        patron = r'<a href="(?P<url>[^"]+)"\s*class="imgpreview"\s*title="[^"]*"\s*rel="(?P<thumb>[^"]+)".*?class="title[^>]+>\s*(?:\[)?(?P<title>[^\]<]+)'
     patronNext = r'<div class="dx">\s*<a href="(.*?)">pagina suc'
     return locals()
 

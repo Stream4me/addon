@@ -306,6 +306,13 @@ def search(item, text):
                         'tmdb_id': tmdb,
                     }
                 ))
+        # l'indice del sito resta indietro di qualche giorno: i film piu nuovi si cercano tra gli ultimi arrivi
+        presenti = set(str(entry.get('pid', '')) for entry in data)
+        ultimi = _get_json('index/page-1.json') or {}
+        nuovi = [post for post in ultimi.get('posts', []) if str(post.get('id', '')) not in presenti
+                 and text_norm in _normalize(_clean(post.get('title', '')))]
+        itemlist = _posts_to_itemlist(item, nuovi) + itemlist
+
         try:
             from core import tmdb
             tmdb.set_infoLabels_itemlist(itemlist, seekTmdb=True)
@@ -346,6 +353,6 @@ def findvideos(item):
         item.fulltitle = _clean(data['title'])
     if not item.contentTitle and item.fulltitle:
         item.contentTitle = _pure_title(item.fulltitle)[0]
-    support.logger.error('hd4me findvideos: url=%s imdb=%s tmdb=%s title=[%s]' % (
+    support.logger.debug('hd4me findvideos: url=%s imdb=%s tmdb=%s title=[%s]' % (
         item.url, item.infoLabels.get('imdb_id', ''), item.infoLabels.get('tmdb_id', ''), item.contentTitle))
     return support.server(item, mega_url)

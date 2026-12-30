@@ -63,7 +63,7 @@ _PIU_FILM = re.compile(r'\+[\s._]*(?:movies?|films?)(?![a-z])', re.I)
 _SITO = re.compile(r'^\s*(?:\[\s*)?www[.\s][\w-]+[.\s][a-z]{2,10}(?:\s*\])?[\s_]*-+[\s_]*(?=\S)', re.I)
 
 # parole che non fanno parte del titolo, quando restano in fondo (spesso le mettono prima dell'anno)
-_CODA = re.compile(r'[\s._(\[-]+(?:proper|repack|imax|hq|sd|limited|internal|3d|hdr(?:10)?|dual[\s._]audio|bd\d{0,2}|hd(?:rip|cam|ts)?|cam|ts|italian[oa]?|eng|english|completa?|complete|stagion[ei]|\+[\s._]*(?:oad|ova|oav|special)s?)[\s)\]]*$', re.I)
+_CODA = re.compile(r'[\s._(\[-]+(?:proper|repack|imax|hq|sd|limited|internal|3d|hdr(?:10)?|dual[\s._]audio|bd\d{0,2}|hd(?:rip|cam|ts)?|cam|ts|italian[oa]?|eng|english|esp|spa|fix|completa?|complete|stagion[ei]|\+[\s._]*(?:oad|ova|oav|special)s?)[\s)\]]*$', re.I)
 _QUALITA = [(r'(?:bd|uhd)?[\s._-]?remux', 'Remux'), (r'web-?dl', 'WEB-DL'), (r'web-?(?:rip|mux)|dl-?mux', 'WEBRip'), (r'blu-?ray|b[dr]-?(?:rip|mux)|bd\d{0,2}', 'BluRay'), (r'dvd-?rip|dvd\d?|\dxdvd\d?', 'DVDRip'),
             (r'hdtv(?:rip|mux)?', 'HDTV'), (r'(?:hd)?cam(?:rip)?|hc|hd-?ts|telesync', 'CAM'), (r'web', 'WEB')]
 _QUALITA = [(re.compile(r'(?<![a-z0-9])(?:%s)(?![a-z0-9])' % p, re.I), n) for p, n in _QUALITA]

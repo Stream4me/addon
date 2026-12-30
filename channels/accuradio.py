@@ -3,7 +3,7 @@
 # Canale per accuradio
 # ------------------------------------------------------------
 
-import random
+import json, random
 from core import httptools, support
 from platformcode import logger
 
@@ -19,12 +19,12 @@ def mainlist(item):
     js = httptools.downloadpage(api_url.format('brands')).json
     for it in js.get('features',[]):
         itemlist.append(
-            item.clone(url= '{}/{}'.format(host,it.get('canonical_url','')),
+            item.clone(url= '{}/{}/'.format(host, it.get('canonical_url') or it.get('param', '')),
                        title=support.typo(it['name'],'italic') + support.typo(it.get('channels',''),'_ [] color std')
             ))
     for it in js.get('brands',[]):
         itemlist.append(
-            item.clone(url= '{}/{}'.format(host,it.get('canonical_url','')),
+            item.clone(url= '{}/{}/'.format(host, it.get('canonical_url') or it.get('param', '')),
                        title=support.typo(it['name'],'bullet bold') + support.typo(it.get('channels',''),'_ [] color std')
             ))
 
@@ -33,8 +33,37 @@ def mainlist(item):
     return itemlist
 
 
-@support.scrape
 def peliculas(item):
+    # la pagina contiene l'elenco completo in un blocco JSON; la ricerca no
+    data = item.data or httptools.downloadpage(item.url).data
+    canali = []
+    if 'window.__PRELOADED_STATE__ = ' in data:
+        try:
+            stato = json.JSONDecoder().raw_decode(data.split('window.__PRELOADED_STATE__ = ', 1)[1])[0]
+            pagine = stato.get('content', {})
+            for pagina in ('genrePageData', 'featurePageData'):
+                dati = pagine.get(pagina) or {}
+                canali = canali or dati.get('channels') or []
+                primo = dati.get('featuredChannel')          # quello in testa alla pagina e' a parte
+                if primo and primo.get('oldid') not in [x.get('oldid') for x in canali]:
+                    canali = [primo] + canali
+        except ValueError:
+            logger.error('AccuRadio: elenco non leggibile in ' + item.url)
+    if not canali:
+        return elenco(item)
+
+    itemlist = []
+    for it in canali:
+        if not it.get('oldid') or not it.get('_id'):
+            continue
+        thumb = 'https://images.accuradio.com/tiles/default/{}.jpg'.format(it['oldid'])
+        itemlist.append(item.clone(title=support.typo(it.get('name', ''), 'bold'), action='playradio', id=it['_id']['$oid'],
+                                   oldid=str(it['oldid']), plot=it.get('description') or '', thumbnail=thumb, data=''))
+    return itemlist
+
+
+@support.scrape
+def elenco(item):
     # debug=True
     action = 'playradio'
     patron = r'data-id="(?P<id>[^"]+)"\s*data-oldid="(?P<oldid>[^"]+)".*?data-name="(?P<title>[^"]+)(?:[^>]+>){2}<img src="(?P<thumb>[^"]+)(?:[^>]+>){16}\s*(?P<plot>[^<]+)'
