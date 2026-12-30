@@ -15,6 +15,7 @@ else:
 host = 'https://video.sky.it'
 api_url = 'https://video.sky.it/api/v1'
 per_page = 20
+max_pages = 5
 
 @support.menu
 def mainlist(item):
@@ -44,20 +45,29 @@ def live(item):
 def peliculas(item):
     itemlist = []
     page = int(item.page or 0)
-    # secure=0: esclude i video protetti (quasi tutti di Sky Sport), che non partirebbero
-    params = {'text': item.text, 'secure': 0, 'page': page, 'count': per_page, 'total': 1, 'ordby': 'm', 'sort': 'd'}
-    json = httptools.downloadpage(api_url + '/getVideoDataSearch?' + urlencode(params)).json
+    altre = True
 
-    for video in json.get('assets') or []:
-        # solo i video visibili senza abbonamento
-        if video.get('access_type'): continue
-        thumb = video.get('video_still') or video.get('thumb')
-        itemlist.append(item.clone(title=support.typo(video['title'], 'bold'), fulltitle=video['title'], show=video['title'],
-                                   url=api_url + '/getVideoData?id=%s' % video['asset_id'], action='findvideos',
-                                   thumbnail=thumb, fanart=thumb, plot=video.get('short_desc', ''), no_return=True))
+    # lo sport viene escluso: si leggono piu pagine del sito finche l'elenco non ha abbastanza video
+    for _ in range(max_pages):
+        # secure=0: esclude i video protetti (quasi tutti di Sky Sport), che non partirebbero
+        params = {'text': item.text, 'secure': 0, 'page': page, 'count': per_page, 'total': 1, 'ordby': 'm', 'sort': 'd'}
+        json = httptools.downloadpage(api_url + '/getVideoDataSearch?' + urlencode(params)).json
+        page += 1
 
-    if (page + 1) * per_page < int(json.get('total') or 0):
-        support.nextPage(itemlist, item.clone(page=page + 1), function_or_level='peliculas')
+        for video in json.get('assets') or []:
+            # solo i video visibili senza abbonamento
+            if video.get('access_type'): continue
+            if 'sport' in (video.get('channel'), video.get('subchannel')): continue
+            thumb = video.get('video_still') or video.get('thumb')
+            itemlist.append(item.clone(title=support.typo(video['title'], 'bold'), fulltitle=video['title'], show=video['title'],
+                                       url=api_url + '/getVideoData?id=%s' % video['asset_id'], action='findvideos',
+                                       thumbnail=thumb, fanart=thumb, plot=video.get('short_desc', ''), no_return=True))
+
+        altre = page * per_page < int(json.get('total') or 0)
+        if not altre or len(itemlist) >= per_page: break
+
+    if altre and itemlist:
+        support.nextPage(itemlist, item.clone(page=page), function_or_level='peliculas')
     return itemlist
 
 def findvideos(item):

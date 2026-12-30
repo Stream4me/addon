@@ -1728,8 +1728,9 @@ def play_torrent(item, xlistitem, mediaurl):
         torr_client = torrent_options[selection][0]
 
         if torr_client in ['elementum'] and item.infoLabels['tmdb_id']:
-            if item.contentType == 'episode' and "elementum" not in torr_client:
-                mediaurl += "&episode=%s&season=%s&show=%s&tmdb=%s&type=episode" % (item.infoLabels['episode'], item.infoLabels['season'], item.infoLabels['tmdb_id'], item.infoLabels['tmdb_id'])
+            if item.contentType != 'movie' and item.infoLabels['season'] and item.infoLabels['episode']:
+                # cosi in una stagione completa Elementum apre da solo l'episodio giusto
+                mediaurl += "&episode=%s&season=%s&show=%s&type=episode" % (item.infoLabels['episode'], item.infoLabels['season'], item.infoLabels['tmdb_id'])
             elif item.contentType == 'movie':
                 mediaurl += "&tmdb=%s&type=movie" % (item.infoLabels['tmdb_id'])
 
