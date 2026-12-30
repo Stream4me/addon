@@ -368,17 +368,16 @@ def episodios(item):
     return locals()
 
 
-def _con_vixsrc(item, it, stagione='', episodio=''):
+def _server(item, embed_url, stagione='', episodio=''):
     # secondo server come negli altri canali: vidxgo a volte non ha il video o ne ha uno sbagliato
-    links = [it]
+    data = embed_url
     tmdb_id = item.infoLabels.get('tmdb_id')
     if tmdb_id:
         if stagione and episodio:
-            url = 'https://vixsrc.to/tv/%s/%s/%s' % (tmdb_id, stagione, episodio)
+            data += ' https://vixsrc.to/tv/%s/%s/%s' % (tmdb_id, stagione, episodio)
         else:
-            url = 'https://vixsrc.to/movie/%s' % tmdb_id
-        links.append(it.clone(url=url, server='vixsrc', title='[COLOR lime]vixsrc[/COLOR]'))
-    return support.server(item, itemlist=links)
+            data += ' https://vixsrc.to/movie/%s' % tmdb_id
+    return support.server(item, data=data)
 
 
 def findvideos(item):
@@ -395,11 +394,7 @@ def findvideos(item):
 
         logger.info("findvideos: URL sintetica libreria rilevata -> %s" % embed_url)
 
-        it = item.clone(action='play', url=embed_url, server='vidxgo')
-        it.title = '[COLOR lime]vidxgo[/COLOR]'
-        it.contentTitle = getattr(item, 'contentTitle', '') or \
-                          getattr(item, 'fulltitle', '') or item.title
-        return _con_vixsrc(item, it, s, e)
+        return _server(item, embed_url, s, e)
 
     page = ''
     for attempt in (1, 2, 3):
@@ -440,7 +435,4 @@ def findvideos(item):
         logger.error("nessun embed vidxgo su " + item.url)
         return []
 
-    it = item.clone(action='play', url=embed_url, server='vidxgo')
-    it.title = '[COLOR lime]vidxgo[/COLOR]'
-    it.contentTitle = getattr(item, 'contentTitle', '') or getattr(item, 'fulltitle', '') or item.title
-    return _con_vixsrc(item, it)
+    return _server(item, embed_url)
