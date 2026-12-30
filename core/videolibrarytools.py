@@ -266,6 +266,8 @@ def add_renumber_options(item, head_nfo, path):
     # from core.support import dbg;dbg()
     ret = None
     filename = filetools.join(config.get_data_path(), "settings_channels", item.channel + '_data.json')
+    # il file c'e solo se il canale ha gia salvato qualcosa
+    if not filetools.exists(filename): return ret
     json_file = jsontools.load(filetools.read(filename))
     if RENUMBER in json_file:
         json = json_file[RENUMBER]

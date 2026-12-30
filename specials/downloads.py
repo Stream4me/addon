@@ -188,7 +188,7 @@ def clean_all(item):
             if not item.contentType == "tvshow" or ( item.contentSerieName == download_item.contentSerieName and item.contentChannel == download_item.contentChannel):
                 filetools.remove(filetools.join(DOWNLOAD_LIST_PATH, File))
                 if removeFiles:
-                    filetools.remove(filetools.join(DOWNLOAD_PATH, download_item.downloadFilename))
+                    remove_files(download_item.downloadFilename)
                     dirName = filetools.join(DOWNLOAD_PATH, filetools.dirname(download_item.downloadFilename))
                     if len(filetools.listdir(dirName)) == 0:
                         filetools.rmdir(dirName)
@@ -323,7 +323,7 @@ def menu(item):
             torrent.elementum_actions('delete', item.TorrentName)
         else:
             if platformtools.dialog_yesno(config.get_localized_string(20000), config.get_localized_string(30300)):
-                filetools.remove(filetools.join(DOWNLOAD_PATH, item.downloadFilename))
+                remove_files(item.downloadFilename)
 
     # Start Download
     if opciones[seleccion] == op[0]:
@@ -434,7 +434,21 @@ def move_to_libray(item):
         xbmc_videolibrary.update(FOLDER, path_title)
 
 
+def remove_files(name):
+    """Cancella il file scaricato e, se il download HLS era a meta, anche i suoi pezzi"""
+    path = filetools.join(DOWNLOAD_PATH, name)
+    if filetools.isfile(path):
+        filetools.remove(path)
+    part = re.sub(r'\.(mp4|ts|mkv|m3u8)$', '', path, flags=re.IGNORECASE) + '.ts'
+    if filetools.isfile(part + '.hlsdl'):
+        filetools.remove(part + '.hlsdl')
+        if filetools.isfile(part):
+            filetools.remove(part)
+
+
 def update_json(path, params):
+    # tolto dall'elenco mentre si scaricava: non va ricreato
+    if not filetools.exists(path): return
     item = Item().fromjson(filetools.read(path))
     item.__dict__.update(params)
     filetools.write(path, item.tojson())
@@ -618,7 +632,27 @@ def download_hls(url, item):
 
     # il server video di vidxgo smette di rispondere se riceve troppe richieste insieme: un pezzo alla volta
     workers = 1 if item.server == 'vidxgo' else hlsdl.WORKERS
-    dest = hlsdl.download(url, base, headers=headers, workers=workers)
+    # "Ferma tutti i download", la pausa e l'eliminazione passano dal file dell'elenco: si rilegge ogni secondo
+    stato = {'letto': 0, 'fermo': False, 'percento': 0}
+
+    def fermato():
+        if not stato['fermo'] and time.time() - stato['letto'] >= 1:
+            stato['letto'] = time.time()
+            if not filetools.exists(item.path):
+                stato['fermo'] = True
+            else:
+                salvato = Item().fromjson(filetools.read(item.path))
+                stato['fermo'] = 'downloadStatus' in salvato and salvato.downloadStatus == STATUS_CODES.stoped
+        return stato['fermo']
+
+    def avanzamento(percento):
+        if percento != stato['percento']:
+            stato['letto'] = 0
+            if not fermato():
+                stato['percento'] = percento
+                update_json(item.path, {"downloadProgress": percento})
+
+    dest = hlsdl.download(url, base, headers=headers, workers=workers, fermato=fermato, avanzamento=avanzamento)
 
     if dest and filetools.exists(dest):
         size = os.path.getsize(dest)
@@ -626,7 +660,7 @@ def download_hls(url, item):
         if size < 5000000:                      # stessa sanita' del ramo Downloader
             status = STATUS_CODES.error
     else:
-        # Kodi si chiude: annullato, cosi' non si prova un altro server. Si riprende dal menu dei download
+        # Kodi si chiude o fermato dall'utente: annullato, cosi' non si prova un altro server. Si riprende dal menu dei download
         size, status = 0, STATUS_CODES.canceled if hlsdl.in_chiusura() else STATUS_CODES.error
 
     # downloadFilename resta RELATIVO a DOWNLOAD_PATH (come nel ramo Downloader)
@@ -635,6 +669,8 @@ def download_hls(url, item):
                              filetools.basename(dest))
     else:
         rel = item.downloadFilename
+
+    progresso = 100 if status == STATUS_CODES.completed else stato['percento'] if status == STATUS_CODES.canceled else 0
 
     # [FIX] come nel ramo Downloader: rispetta "sposta in videoteca"
     try:
@@ -646,12 +682,12 @@ def download_hls(url, item):
     update_json(item.path, {"downloadUrl": url, "downloadStatus": status,
                             "downloadSize": size,
                             "downloadCompleted": size if status == STATUS_CODES.completed else 0,
-                            "downloadProgress": 100 if status == STATUS_CODES.completed else 0,
+                            "downloadProgress": progresso,
                             "downloadFilename": rel})
     platformtools.dialog_notification('HLS', 'completato' if status == STATUS_CODES.completed
-                                      else 'errore', sound=False)
+                                      else 'fermato' if status == STATUS_CODES.canceled else 'errore', sound=False)
     return {"downloadUrl": url, "downloadStatus": status, "downloadSize": size,
-            "downloadProgress": 100 if status == STATUS_CODES.completed else 0,
+            "downloadProgress": progresso,
             "downloadCompleted": size if status == STATUS_CODES.completed else 0,
             "downloadFilename": rel}
 

@@ -46,16 +46,24 @@ def _notify(msg):
 
 
 # creato da download(): un Monitor nato dopo l'inizio della chiusura non riceve piu' il segnale
-_MONITOR = {'kodi': None}
+# fermato: funzione di chi scarica, True se l'utente ha fermato, messo in pausa o eliminato il download
+_MONITOR = {'kodi': None, 'fermato': None}
 
 
 def in_chiusura(secondi=0):
-    """True se Kodi si sta chiudendo; con secondi aspetta, ma smette appena Kodi si chiude"""
-    monitor = _MONITOR['kodi']
-    if monitor is None:
-        time.sleep(secondi)
-        return False
-    return monitor.waitForAbort(secondi) if secondi else monitor.abortRequested()
+    """True se Kodi si sta chiudendo o il download e' stato fermato; con secondi aspetta, ma smette subito in quei casi"""
+    monitor, fermato = _MONITOR['kodi'], _MONITOR['fermato']
+    fine = time.time() + secondi
+    while True:
+        if (monitor and monitor.abortRequested()) or (fermato and fermato()):
+            return True
+        resto = min(1, fine - time.time())
+        if resto <= 0:
+            return False
+        if monitor:
+            monitor.waitForAbort(resto)
+        else:
+            time.sleep(resto)
 
 
 _AES_BACKEND = None
@@ -331,7 +339,13 @@ def download_hls_ffmpeg(m3u8_url, dest, headers=None, ua=None):
     out = b''
     try:
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        out, _ = p.communicate()
+        while True:
+            try:
+                out, _ = p.communicate(timeout=1)
+                break
+            except subprocess.TimeoutExpired:
+                if in_chiusura():
+                    p.kill()
     except FileNotFoundError:
         logger.info('hlsdl: ffmpeg non installato -> fallback Python')
         return None
@@ -524,7 +538,7 @@ def _abbina(video, audio):
 
 # ------------------------------------------------------------ python ----
 
-def download_hls_python(m3u8_url, dest_ts, headers=None, ua=None, workers=WORKERS):
+def download_hls_python(m3u8_url, dest_ts, headers=None, ua=None, workers=WORKERS, avanzamento=None):
     """Fallback senza ffmpeg: segmenti IN PARALLELO, scritti IN ORDINE.
     AES-128 supportato (discovery multi-livello).
     [RESUME] sidecar <dest>.hlsdl: al rilancio salta i segmenti gia'
@@ -534,7 +548,7 @@ def download_hls_python(m3u8_url, dest_ts, headers=None, ua=None, workers=WORKER
     import requests
     from collections import deque
     from requests.adapters import HTTPAdapter
-    from concurrent.futures import ThreadPoolExecutor
+    from concurrent.futures import ThreadPoolExecutor, wait
 
     sidecar = dest_ts + '.hlsdl'
 
@@ -567,7 +581,7 @@ def download_hls_python(m3u8_url, dest_ts, headers=None, ua=None, workers=WORKER
         last = None
         for attempt in range(tries):
             if in_chiusura(min(20, 2 ** (attempt - 1)) if attempt else 0):
-                raise RuntimeError('Kodi in chiusura, il download riprende quando si rilancia')
+                raise RuntimeError('download interrotto, riprende quando si rilancia')
             try:
                 r = s.get(u, timeout=30)
                 r.raise_for_status()
@@ -738,6 +752,11 @@ def download_hls_python(m3u8_url, dest_ts, headers=None, ua=None, workers=WORKER
                 scritti[0] += len(testa)
             _submit_more(INFLIGHT)
             while window:
+                while not in_chiusura() and not wait([window[0]], timeout=1).done:
+                    pass
+                if in_chiusura():
+                    logger.info('hlsdl: download fermato, riprende quando si rilancia')
+                    break
                 fut = window.popleft()
                 content, suono = fut.result()
                 if unione:
@@ -753,6 +772,8 @@ def download_hls_python(m3u8_url, dest_ts, headers=None, ua=None, workers=WORKER
                     _save_sidecar()
                 pct = (resume_from + ok) / float(len(segs))
                 prog.update(int(pct * 100), _dettagli(scritti[0], pct, bytes_done, time.time() - t0, workers))
+                if avanzamento:
+                    avanzamento(int(pct * 100))
                 if pct >= next_ms:
                     dt = time.time() - t0
                     if dt > 0:
@@ -785,10 +806,12 @@ def download_hls_python(m3u8_url, dest_ts, headers=None, ua=None, workers=WORKER
     return None
 
 
-def download(m3u8_url, dest_base, headers=None, ua=None, workers=WORKERS):
-    """Entry point: ffmpeg (.mp4) se c'e', altrimenti Python parallelo (.ts)."""
+def download(m3u8_url, dest_base, headers=None, ua=None, workers=WORKERS, fermato=None, avanzamento=None):
+    """Entry point: ffmpeg (.mp4) se c'e', altrimenti Python parallelo (.ts).
+    fermato(): True per interrompere. avanzamento(percento): chiamata a ogni pezzo scritto."""
     if not m3u8_url:
         return None
+    _MONITOR['fermato'] = fermato
     try:
         import xbmc
         _MONITOR['kodi'] = xbmc.Monitor()
@@ -800,7 +823,7 @@ def download(m3u8_url, dest_base, headers=None, ua=None, workers=WORKERS):
         return r
     if in_chiusura():
         return None
-    r = download_hls_python(m3u8_url, dest_base + '.ts', headers, ua, workers)
+    r = download_hls_python(m3u8_url, dest_base + '.ts', headers, ua, workers, avanzamento)
     if r:
         _notify('Download completato')
     return r
