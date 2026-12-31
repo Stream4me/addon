@@ -596,6 +596,7 @@ def playFromLibrary(item):
         from platformcode import xbmc_videolibrary
         stato = xbmc_videolibrary.stato_kodi(item)
         platformtools.ripresa_scelta = xbmc_videolibrary.ripresa_chiesta(stato)
+        xbmc_videolibrary.prepara_video_finto(stato)
         platformtools.fakeVideo()
         xbmc_videolibrary.rimetti_stato_kodi(stato)
     item.action = item.next_action if item.next_action else 'findvideos'

@@ -1354,9 +1354,25 @@ def ripresa_chiesta(stato):
     return punto if sys.argv[3] == 'resume:true' else 0
 
 
+def prepara_video_finto(stato):
+    # Kodi apre il video finto dal punto di ripresa del suo database: e' piu corto, lo crede finito e per un attimo mostra la
+    # spunta di visto. Con un punto minimo il video parte dall'inizio, Kodi non cambia nulla e l'icona resta "in corso";
+    # il punto vero lo rimette rimetti_stato_kodi
+    resume = (stato[2].get('resume') if stato else None) or {}
+    if not resume.get('position') or len(sys.argv) < 4 or sys.argv[3] != 'resume:true':
+        return
+    try:
+        # SetFileDetails e non SetEpisodeDetails/SetMovieDetails, che nell'elenco possono spegnere l'icona
+        get_data({"jsonrpc": "2.0", "method": "Files.SetFileDetails", "id": 1,
+                  "params": {"file": stato[2]["file"], "media": "video",
+                             "resume": {"position": 0.0001, "total": float(resume.get('total') or 0)}}})
+    except Exception:
+        logger.error(traceback.format_exc())
+
+
 def rimetti_stato_kodi(stato):
-    # Kodi apre il video finto dal punto di ripresa: e' piu corto, lo crede finito, segna visto l'episodio e toglie il
-    # punto. Appena lo ha fatto si rimette com'era (il punto nuovo lo scrive ripresa_su_kodi allo stop)
+    # dopo il video finto rimette visto e punto di ripresa com'erano, cambiati da prepara_video_finto o da Kodi (il punto
+    # nuovo lo scrive ripresa_su_kodi allo stop)
     if not stato:
         return
     imposta, chiave, voce = stato
@@ -1367,25 +1383,32 @@ def rimetti_stato_kodi(stato):
     punto, totale = float(voce['resume']['position']), float(voce['resume'].get('total') or 0)
     visto = int(voce.get('playcount') or 0)
 
-    def cambiato():
+    def adesso():
         dati = get_data({"jsonrpc": "2.0", "method": leggi, "id": 1,
                          "params": {chiave: voce[chiave], "properties": ["playcount", "resume"]}})
         ora = (dati.get('result') or {}).get(dettagli)
-        return bool(ora) and (int(ora.get('playcount') or 0) != visto
-                              or abs(float((ora.get('resume') or {}).get('position') or 0) - punto) > 1)
+        if not ora:
+            return visto, punto
+        return int(ora.get('playcount') or 0), float((ora.get('resume') or {}).get('position') or 0)
 
     def lavoro():
-        # si rimette appena cambia, cosi l'icona "in corso" non sparisce dall'elenco. Si guarda per 3 secondi perche'
-        # Kodi puo scrivere visto e punto di ripresa in due momenti
+        # il punto minimo si toglie dopo mezzo secondo, quando Kodi ha finito con il video finto. Se invece Kodi ha segnato
+        # visto o tolto il punto si rimette subito, e si guarda per 3 secondi perche' puo scriverli in due momenti
         try:
-            fine = time.time() + 3
-            while time.time() < fine:
-                if cambiato():
-                    get_data({"jsonrpc": "2.0", "method": imposta, "id": 1,
-                              "params": {chiave: voce[chiave], "playcount": visto,
-                                         "resume": {"position": punto, "total": totale}}})
-                    logger.info('Libreria di Kodi: stato di %s rimesso com\'era dopo il video finto' % voce.get('file', '')[-40:])
+            inizio = time.time()
+            while time.time() - inizio < 3:
                 xbmc.sleep(50)
+                visto_ora, punto_ora = adesso()
+                if visto_ora == visto and abs(punto_ora - punto) <= 1:
+                    continue
+                if visto_ora == visto and punto_ora > 0 and time.time() - inizio < 0.5:
+                    continue
+                # due volte perche' ogni chiamata passa all'elenco il punto che c'era prima
+                for _ in range(2):
+                    get_data({"jsonrpc": "2.0", "method": "Files.SetFileDetails", "id": 1,
+                              "params": {"file": voce["file"], "media": "video", "playcount": visto,
+                                         "resume": {"position": punto, "total": totale}}})
+                logger.info('Libreria di Kodi: stato di %s rimesso com\'era dopo il video finto' % voce.get('file', '')[-40:])
         except Exception:
             logger.error(traceback.format_exc())
     threading.Thread(target=lavoro).start()
