@@ -4,7 +4,7 @@
 # ------------------------------------------------------------
 
 from core.item import Item
-import datetime, xbmc
+import datetime, time, xbmc
 import requests, sys
 
 from core import jsontools, scrapertools, support, httptools
@@ -12,10 +12,11 @@ from platformcode import logger
 
 if sys.version_info[0] >= 3:
     from concurrent import futures
-    from urllib.parse import urlencode
+    from urllib.parse import urlencode, urlparse
 else:
     from concurrent_py2 import futures
     from urllib import urlencode
+    from urlparse import urlparse
 
 host = support.config.get_channel_url()
 
@@ -56,7 +57,7 @@ def menu(item):
             itemlist.append(item.clone(title=support.typo(it['name'], 'bold'), url=url.replace('.json','.html'), genre_url=url, data='', action=action))
         support.thumb(itemlist, genre=True)
     else:
-        items = item.data if item.data else requests.get(host + item.args).json()['contents']
+        items = item.data if item.data else getJson(host + item.args)['contents']
         for it in items:
             if 'RaiPlay Slider Block' in it['type'] or 'RaiPlay Slider Generi Block' in it['type']:
                 thumb = item.thumbnail
@@ -69,7 +70,7 @@ def menu(item):
 
 def genres(item):
     itemlist = []
-    items = requests.get(getUrl(item.genre_url)).json()['contents']
+    items = getJson(getUrl(item.genre_url))['contents']
     for title, it in items.items():
         if it: itemlist.append(item.clone(title=support.typo(title, 'bold'), data=it, action='peliculas', thumbnail=support.thumb('az')))
     return itemlist
@@ -122,9 +123,12 @@ def episodios(item):
     if item.data:
         items = item.data
     elif item.season_url:
-        items = requests.get(item.season_url).json()['items']
+        items = getJson(item.season_url)['items']
     elif item.video_url:
-        items = requests.get(item.video_url).json()['blocks']
+        page = getJson(item.video_url)
+        if 'blocks' not in page:
+            return collection(item, page.get('contents') or [])
+        items = page['blocks']
 
     if 'sets' in items[0]:
         if len(items) > 1:
@@ -133,12 +137,20 @@ def episodios(item):
             if len(items[0]['sets']) > 1:
                 itemlist = epMenu(item.clone(data=items[0]['sets']))
             else:
-                items = requests.get(getUrl(items[0]['sets'][0]['path_id'])).json()['items']
+                items = getJson(getUrl(items[0]['sets'][0]['path_id']))['items']
 
     if not itemlist:
         itemlist = addinfo(items, item)
     # itemlist.sort(key=lambda it: (it.season, it.episode))
     return itemlist
+
+
+def collection(item, blocks):
+    # raccolta fatta di fasce di titoli, come i menu, invece che di stagioni
+    blocks = [it for it in blocks if it.get('contents')]
+    if len(blocks) == 1:
+        return addinfo(blocks[0]['contents'], item)
+    return [item.clone(title=support.typo(it['name'], 'bold'), data=it['contents'], action='peliculas') for it in blocks]
 
 
 def epMenu(item):
@@ -157,7 +169,7 @@ def live(item):
     logger.debug()
     itemlist = []
     item.forcethumb = True
-    items = requests.get(getUrl(item.args)).json()['on_air']
+    items = getJson(getUrl(item.args))['on_air']
     for it in items:
         title = it['channel']
         url = '{}/dirette/{}'.format(host, title.lower().replace(' ',''))
@@ -204,7 +216,7 @@ def replayMenu(item):
 def replayChannels(item):
     logger.debug()
     itemlist = []
-    items = requests.get(getUrl(item.args)).json()['channels']
+    items = getJson(getUrl(item.args))['channels']
 
     for it in items:
         if 'RaiPlay' in it['name']: continue
@@ -233,13 +245,13 @@ def replay(item):
         try:
             info = requests.get(getUrl(info_url)).json()
         except Exception as e:
-            # scheda momentaneamente non disponibile: il programma resta, senza immagine e trama
+            # scheda momentaneamente non disponibile: restano immagine e trama del palinsesto
             logger.debug('Informazioni non disponibili per', it.get('name'), e)
-        image = getUrl((info.get('images') or {}).get('landscape', ''))
+        image = getUrl((info.get('images') or {}).get('landscape') or it.get('image') or '')
         return item.clone(title = '{} - {}'.format(it['hour'], it['name']),
                          thumbnail = image,
                          fanart = image,
-                         plot = info.get('description', ''),
+                         plot = info.get('description') or it.get('description') or '',
                          url = getUrl(it['weblink']),
                          video_url = getUrl(it['path_id']),
                          resume_id = 'raiplay:' + getUrl(it['path_id']),
@@ -248,7 +260,7 @@ def replay(item):
 
 
     itemlist = []
-    items = requests.get(item.channel_url).json().get('events', {})
+    items = getJson(item.channel_url).get('events', {})
     now = datetime.datetime.now()
     h = int('{}{:02d}'.format(now.hour, now.minute))
     today = now.strftime('%d-%m-%Y')
@@ -264,10 +276,10 @@ def replay(item):
 def findvideos(item):
     logger.debug()
 
-    res = requests.get(item.video_url).json()
+    res = getJson(item.video_url)
 
     if 'first_item_path' in res:
-        res = requests.get(getUrl(res['first_item_path'])).json()
+        res = getJson(getUrl(res['first_item_path']))
 
     url, lic = support.match(res['video']['content_url'] + '&output=56', patron=r'content"><!\[CDATA\[([^\]]+)(?:.*?"WIDEVINE","licenceUrl":"([^"]+))?').match
     
@@ -305,6 +317,18 @@ def results(itlist):
     return itemlist
 
 
+def getJson(url, session=requests, waits=(1, 2)):
+    # le schede poco viste danno errore 559 alla prima richiesta e spesso sono pronte dopo qualche secondo: si riprova.
+    # se RaiPlay continua a non rispondere S4Me mostra l'avviso di sito non disponibile
+    for wait in waits + (0,):
+        res = session.get(url, timeout=20)
+        if res.status_code < 500:
+            return res.json()
+        logger.debug('RaiPlay: errore', res.status_code, 'per', url)
+        time.sleep(wait)
+    raise logger.WebErrorException(urlparse(url)[1], 'raiplay')
+
+
 def getUrl(url):
     logger.debug()
 
@@ -327,24 +351,30 @@ def addinfo(items, item):
         if key.get('type','') == 'RaiPlay Link Item':
             return ''
         
-        if key.get('titolo', ''):
-            # una sola scheda senza dettagli non deve far perdere tutti gli altri risultati
+        # "lancio": programma o raccolta in evidenza, senza nome e senza dire se e' una serie
+        lancio = 'Lancio' in key.get('type', '') and key.get('sub_type') in ('RaiPlay Programma Item', 'RaiPlay Raccolta Item')
+        if key.get('titolo', '') or lancio:
+            # risultato della ricerca: la scheda ha gia trama e immagini, info_url non serve
             try:
-                key = requests.get(getUrl(key['path_id'])).json()['program_info']
+                info = getJson(getUrl(key['path_id']), session, (1,))['program_info']
+                key = info
+                info['description'] = info.get('vanity') or info.get('description', '')
             except Exception as e:
-                logger.debug('Scheda non disponibile:', key.get('titolo'), e)
-                return ''
-
-        if 'info_url' in key:
-            info = requests.get(getUrl(key['info_url']))
-            if info.status_code != 200:
-                info = {}
-            else:
-                info = info.json()
+                # il titolo resta, con i dati dell'elenco
+                logger.debug('Scheda non disponibile:', key.get('path_id'), e)
+                info = {'images': key.get('immagini') or {'landscape': key.get('image', '')}}
+                key = {'name': key.get('titolo') or key.get('toptitle', ''), 'weblink': key.get('url') or key.get('weblink', ''),
+                       'path_id': key['path_id'], 'layout': 'multi'}
         else:
-            info = {}
-        
-        details = info.get('details',{})
+            # programmi e raccolte hanno gia trama e immagini nell'elenco: info_url serve per gli episodi (numeri di stagione
+            # ed episodio) e quando manca qualcosa. Se non risponde restano i dati dell'elenco
+            info = dict(key, description=key.get('vanity') or key.get('description', ''))
+            if 'info_url' in key and not (key.get('layout') and key.get('images') and key.get('vanity')):
+                res = requests.get(getUrl(key['info_url']))
+                if res.status_code == 200:
+                    info = res.json()
+
+        details = info.get('details') or []
         for detail in details:
             if detail['key'] == 'season':
                 s = scrapertools.find_single_match(detail['value'], r'(\d+)')
@@ -353,11 +383,11 @@ def addinfo(items, item):
                 e = scrapertools.find_single_match(detail['value'], r'(\d+)')
                 if e: episode = int(e)
 
-        images = info.get('images', {})
+        images = info.get('images') or {}
         fanart = images.get('landscape', '')
         thumb = images.get('portrait_logo', '')
         if not thumb: thumb = fanart
-        title = key.get('name', '')
+        title = key.get('name') or key.get('title') or key.get('toptitle', '')
         if key.get('episode_title'):
             title = key.get('episode_title')
             if episode:
@@ -389,6 +419,7 @@ def addinfo(items, item):
         return it
 
     itemlist = []
+    session = requests.Session()
     with futures.ThreadPoolExecutor() as executor:
         itlist = [executor.submit(itInfo, n, it, item) for n, it in enumerate(items)]
         itemlist = results(itlist)
