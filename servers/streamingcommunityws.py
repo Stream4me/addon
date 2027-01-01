@@ -115,6 +115,7 @@ def get_video_url(page_url, premium=False, user="", password="", video_password=
 # prepara in anticipo i pezzi successivi e chiede di nuovo quelli che non ricevono piu' dati.
 
 AVANTI = 25                  # pezzi preparati oltre quello in visione, per ciascuna playlist (video, audio)
+INDIETRO = 10                # pezzi gia' visti da tenere, per i salti all'indietro
 PARALLELI = 8                # pezzi scaricati insieme
 RIPETI = 4                   # secondi senza ricevere dati dopo i quali un pezzo si chiede di nuovo
 COPIE = 3                    # richieste dello stesso pezzo aperte insieme, al massimo
@@ -149,6 +150,7 @@ class _Flusso(object):
         self.in_corso = {}           # (playlist, pezzo) -> Event
         self.coda = []
         self.posizione = {}          # playlist -> ultimo pezzo chiesto da Kodi
+        self.uso = {}                # playlist -> istante dell'ultima richiesta di Kodi
         self.ultima = time.time()
         self.richieste = self.pronti = self.attesi = self.ripetuti = 0
         self.chiuso = False
@@ -252,21 +254,36 @@ class _Flusso(object):
 
     def _prenota(self, pid, n):
         """Kodi ha chiesto il pezzo n: toglie quelli che non servono piu' e mette in coda i successivi."""
+        prima = self.posizione.get(pid)
+        self.uso[pid] = time.time()
+        self._prepara(pid, n, n + 1)
+        if prima is not None and not prima <= n <= prima + 1:
+            # salto: Kodi chiede l'audio solo dopo aver ricevuto il video, qui si preparano insieme
+            altre = [p for p in self.uso if p != pid and abs(len(self.pezzi[p]) - len(self.pezzi[pid])) < 2]
+            if altre:
+                altra = max(altre, key=self.uso.get)
+                if self.posizione[altra] != n:
+                    self._prepara(altra, n, n)
+        self.segnale.notify_all()
+
+    def _prepara(self, pid, n, primo):
+        """Porta la playlist al pezzo n e mette in coda quelli da primo in poi."""
         self.posizione[pid] = n
-        for chiave in list(self.cache):
-            if chiave[0] == pid and not n - 1 <= chiave[1] <= n + AVANTI:
-                del self.cache[chiave]
-        self.coda = [c for c in self.coda if self._serve(c)]
-        avanti = AVANTI
+        avanti, indietro = AVANTI, INDIETRO
         pesi = [len(d) for c, d in self.cache.items() if c[0] == pid]
         if pesi:
             # video ad alta qualita: meno pezzi pronti, per non riempire la memoria dei dispositivi piccoli
-            avanti = min(avanti, max(6, MEMORIA * len(pesi) // max(1, sum(pesi))))
-        for i in range(n + 1, min(n + avanti + 1, len(self.pezzi[pid]))):
+            posto = MEMORIA * len(pesi) // max(1, sum(pesi))
+            indietro = max(1, min(indietro, posto // 4))
+            avanti = min(avanti, max(6, posto - indietro))
+        for chiave in list(self.cache):
+            if chiave[0] == pid and not n - indietro <= chiave[1] <= n + AVANTI:
+                del self.cache[chiave]
+        self.coda = [c for c in self.coda if self._serve(c)]
+        for i in range(primo, min(n + avanti + 1, len(self.pezzi[pid]))):
             c = (pid, i)
             if c not in self.cache and c not in self.in_corso and c not in self.coda:
                 self.coda.append(c)
-        self.segnale.notify_all()
 
     def pezzo(self, pid, n):
         chiave = (pid, n)
