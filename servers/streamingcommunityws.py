@@ -311,7 +311,10 @@ class _Flusso(object):
             riga = riga.strip()
             if not riga:
                 continue
-            if riga.startswith('#'):
+            if riga.startswith('#EXT-X-MEDIA') and 'TYPE=SUBTITLES' in riga:
+                # i sottotitoli (WebVTT) non passano dal proxy, che li spaccerebbe per segmenti .ts
+                riga = re.sub(r'URI="([^"]+)"', lambda m: 'URI="%s"' % urllib.parse.urljoin(url, m.group(1)), riga)
+            elif riga.startswith('#'):
                 elenco, modello = (self.chiavi, '/k/%d') if riga.startswith('#EXT-X-KEY') else (self.playlist, '/p/%d.m3u8')
                 riga = re.sub(r'URI="([^"]+)"', lambda m: 'URI="%s"' % (
                     modello % self._registra(elenco, urllib.parse.urljoin(url, m.group(1)))), riga)
