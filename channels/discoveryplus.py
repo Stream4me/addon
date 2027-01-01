@@ -27,7 +27,7 @@ images = 'https://d2v9mhsiek5lbq.cloudfront.net/'
 dplus = 'https://default.any-any.prd.api.discoveryplus.com'
 
 # nome per l'ordine delle dirette, titolo, sito nell'API, id della diretta, pagina dei programmi
-# K2 e Frisbee non hanno un sito: si prova la diretta senza DRM e, se non risponde, quella di discovery+ senza accesso
+# K2 e Frisbee non hanno un sito: si usa la diretta di Mediaset e, se non risponde, quelle di Discovery
 sites = [('NOVE', 'Nove', 'nove', '3', 'programmi-nove'),
          ('Real Time', 'Real Time', 'realtime', '2', 'programmi-real-time'),
          ('Food Network', 'Food Network', 'foodnetwork', '6', 'programmi-food-network'),
@@ -38,6 +38,10 @@ sites = [('NOVE', 'Nove', 'nove', '3', 'programmi-nove'),
          ('HGTV', 'HGTV', 'hgtvit', '13', 'programmi-hgtv'),
          ('Discovery', 'Discovery', 'discoverychannelit', '12', 'programmi'),
          ('Motor Trend', 'Discovery Turbo', 'motortrend', '11', 'programmi')]
+
+# dirette su Mediaset, senza DRM
+mediaset = 'https://live02-seg.msf.cdn.mediaset.net/live/ch-{0}/{0}-clr.isml/index.m3u8'
+mediaset_lives = {'K2': '2k', 'Frisbee': 'fk'}
 
 
 @support.menu
@@ -223,6 +227,11 @@ def findvideos(item):
 
 def get_stream(item):
     # indirizzo del video senza DRM, vuoto se non c'e' o se la diretta non risponde
+    if not item.videoid and item.name in mediaset_lives:
+        url = mediaset.format(mediaset_lives[item.name])
+        if httptools.downloadpage(url, timeout=10).code == 200:
+            return url
+
     token = download('{}/token?realm=it'.format(api)).get('data', {}).get('attributes', {}).get('token', '')
     content = 'video' if item.videoid else 'channel'
     post = {content + 'Id': item.videoid or item.channelid,
