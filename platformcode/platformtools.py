@@ -1249,6 +1249,9 @@ def play_video(item, strm=False, force_direct=False, autoplay=False):
                 return
             xlistitem.setProperty('inputstream' if PY3 else 'inputstreamaddon', 'inputstream.adaptive')
             xlistitem.setProperty('inputstream.adaptive.manifest_type', 'mpd')
+            if item.restart:
+                # replay di un programma in onda: parte dall'inizio e non dal punto della diretta
+                xlistitem.setProperty('inputstream.adaptive.play_timeshift_buffer', 'true')
             if item.drm and item.license:
                 install_widevine()
                 xlistitem.setProperty("inputstream.adaptive.license_type", item.drm)

@@ -128,9 +128,6 @@ def tv_channels(item):
         if it['callSign'] in allguide:
             guide = allguide[it['callSign']]
             currentListing = guide.get('currentListing', {})
-            programId = currentListing.get('programId', '')
-            restart_contentId = programId.split('/')[-1] if programId else ''
-            restart_title = currentListing.get('mediasetlisting$epgTitle', '')
             startTime = currentListing.get('startTime', '')
             endTime = currentListing.get('endTime', '')
             
@@ -156,10 +153,11 @@ def tv_channels(item):
                 forcethumb=True
             ))
             
-            if restart_contentId and restart_title and startTime and endTime:
+            # radio e TGCOM non hanno il replay: lo dice il sito, programma per programma
+            if currentListing.get('mediasetlisting$restartAllowed') and startTime and endTime:
                 itemlist.append(item.clone(
-                    title=support.typo('{} - {}'.format(title, restart_title), 'bold'),
-                    fulltitle='{} - {}'.format(title, restart_title),
+                    title=support.typo(title, 'bold'),
+                    fulltitle=title,
                     plot=plot,
                     url=url + '?restart',
                     action='findvideos',
@@ -167,13 +165,12 @@ def tv_channels(item):
                     fanart=it.get('fanart', ''),
                     forcethumb=True,
                     restart=True,
-                    restart_contentId=restart_contentId,
                     restart_startTime=str(startTime),
                     restart_endTime=str(endTime),
                     callSign=it['callSign']
                 ))
 
-    itemlist.sort(key=lambda it: support.channels_order.get(it.fulltitle.split(' - ')[0], 999))
+    itemlist.sort(key=lambda it: support.channels_order.get(it.fulltitle, 999))
     support.thumb(itemlist, live=True)
     return itemlist
 
