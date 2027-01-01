@@ -153,9 +153,9 @@ def peliculas(item):
         def itemlistHook(itemlist):
             lastUrl = support.match(data, patron=r'href="([^"]+)">Last').match
             if lastUrl:
-                currentPage = support.match(item.url, string=True, patron=r'/(\d+)/').match
-                nextPage = int(currentPage) + 1
-                support.nextPage(itemlist, item, next_page=item.url.replace('/{}'.format(currentPage), '/{}'.format(nextPage)), function_or_level='peliculas')
+                # solo il numero in fondo: l'indirizzo del sito comincia con un altro 1
+                next_page = re.sub(r'/(\d+)/$', lambda m: '/{}/'.format(int(m.group(1)) + 1), item.url)
+                support.nextPage(itemlist, item, next_page=next_page, function_or_level='peliculas')
             return itemlist
 
     return locals()
