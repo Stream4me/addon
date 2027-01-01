@@ -1362,10 +1362,11 @@ def prepara_video_finto(stato):
     if not resume.get('position') or len(sys.argv) < 4 or sys.argv[3] != 'resume:true':
         return
     try:
-        # SetFileDetails e non SetEpisodeDetails/SetMovieDetails, che nell'elenco possono spegnere l'icona
-        get_data({"jsonrpc": "2.0", "method": "Files.SetFileDetails", "id": 1,
-                  "params": {"file": stato[2]["file"], "media": "video",
-                             "resume": {"position": 0.0001, "total": float(resume.get('total') or 0)}}})
+        # SetEpisodeDetails/SetMovieDetails: con Files.SetFileDetails la voce perde per qualche secondo copertina e info
+        imposta, chiave, voce = stato
+        get_data({"jsonrpc": "2.0", "method": imposta, "id": 1,
+                  "params": {chiave: voce[chiave],
+                             "resume": {"position": 1.0, "total": float(resume.get('total') or 0)}}})
     except Exception:
         logger.error(traceback.format_exc())
 
@@ -1405,8 +1406,8 @@ def rimetti_stato_kodi(stato):
                     continue
                 # due volte perche' ogni chiamata passa all'elenco il punto che c'era prima
                 for _ in range(2):
-                    get_data({"jsonrpc": "2.0", "method": "Files.SetFileDetails", "id": 1,
-                              "params": {"file": voce["file"], "media": "video", "playcount": visto,
+                    get_data({"jsonrpc": "2.0", "method": imposta, "id": 1,
+                              "params": {chiave: voce[chiave], "playcount": visto,
                                          "resume": {"position": punto, "total": totale}}})
                 logger.info('Libreria di Kodi: stato di %s rimesso com\'era dopo il video finto' % voce.get('file', '')[-40:])
         except Exception:
