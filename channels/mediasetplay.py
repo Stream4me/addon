@@ -77,6 +77,15 @@ def mainlist(item):
 
 
 def live(item):
+    return [it for it in tv_channels(item) if not it.restart]
+
+
+def restart(item):
+    return [it for it in tv_channels(item) if it.restart]
+
+
+def tv_channels(item):
+    # per ogni canale la diretta e, se disponibile, il replay del programma in onda
     itemlist = []
 
     epg_url = "https://api-ott-prod-fe.mediaset.net/PROD/play/feed/allListingFeedEpg/v2.0?byListingTime={0}~{0}&byCallSign={1}"
@@ -164,20 +173,8 @@ def live(item):
                     callSign=it['callSign']
                 ))
 
-    itemlist.sort(key=lambda it: support.channels_order.get(it.fulltitle, 999))
+    itemlist.sort(key=lambda it: support.channels_order.get(it.fulltitle.split(' - ')[0], 999))
     support.thumb(itemlist, live=True)
-    return itemlist
-
-
-def restart(item):
-    itemlist = []
-    live_items = live(item)
-    for it in live_items:
-        try:
-            if it.restart_contentId:
-                itemlist.append(it)
-        except:
-            pass
     return itemlist
 
 
