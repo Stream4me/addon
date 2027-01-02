@@ -1325,6 +1325,10 @@ def rispondi_a_kodi():
                     menu = time.time()
             elif time.time() - menu < 10:        # la scelta del menu contestuale deve arrivare a S4Me
                 continue
+            elif xbmc.getCondVisibility('System.HasActiveModalDialog'):
+                # con una finestra sopra l'elenco (es. la lista dei server) la selezione non si legge: le azioni restano
+                # come sono, altrimenti chi preme appena la chiude si ritrova la domanda di Kodi
+                continue
             elif xbmc.getCondVisibility('ListItem.IsResumable') and _di_s4me(xbmc.getInfoLabel('ListItem.FileNameAndPath')) \
                     and config.get_setting('videolibrary_kodi'):
                 azione.tieni()
